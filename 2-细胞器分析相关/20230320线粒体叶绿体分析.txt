@@ -1,0 +1,583 @@
+##79个genes
+cd ~/yt/20230106_baimaike/0105_YC_hifi/chro_assemble_script/0-all/CDS
+ls *.fas |sed 's/.fas//g' >list
+for id in $(cat list);do linsi --thread 20 1-57id-raw/$id.fas > 2-mafft/$id.mafft.fas;done
+for id in $(cat list);do trimal -in 2-mafft/$id.mafft.fas -out 3-trim/$id.trim.fas -automated1;done
+perl /home/lx_sky6/software/FASconCAT-G/FASconCAT-G_v1.05.1.pl -s -l
+iqtree -s FcC_supermatrix.fas -p FcC_supermatrix_partition.txt -m MFP --mset LG --msub nuclear --rclusterf 10 -B 1000 --alrt 1000 -T AUTO
+
+
+for id in $(cat list); do seqkit grep -f equal_mito.id 3-trim/$id.trim.fas >$id.trim.fas;done
+
+##保存在/home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/chro_assemble_script/1-equal_mito_species/0-raw
+ls *.fas|sed 's/.fas//g' >list
+for id in $(cat list); do grep '>' 0-raw/$id.fas |wc -l >>number;done
+paste list number >summary ##挑选基因齐全的物种
+cat summary |grep '       7'|awk '{print $1}' >filter.list
+for id in $(cat filter.list); do cp 0-raw/$id.fas 1-for_next_analysis/;done ##挑选出来用于下游分析
+
+
+
+
+##线粒体类似
+for i in $(cat list);do seqkit grep -f id $i.fa >$i.fas;done ##由于我换了外群
+rm *.fa
+##修改id对应
+>Hylotelephium_er=NC_072126
+>Rcre=NC_05088
+>Rjup=Rhodiola_coccine
+>Rsac=NC_052735
+>Rtan=OL742462
+>Rwal=OL742458
+>Splu=MN185459
+----------
+for id in $(cat list);do sed -i 's/Hylotelephium_er/NC_072126/g' $id.fas;done
+for id in $(cat list);do sed -i 's/Rcre/NC_05088/g' $id.fas;done
+for id in $(cat list);do sed -i 's/Rjup/Rhodiola_coccine/g' $id.fas;done
+for id in $(cat list);do sed -i 's/Rsac/NC_052735/g' $id.fas;done
+for id in $(cat list);do sed -i 's/Rtan/OL742462/g' $id.fas;done
+for id in $(cat list);do sed -i 's/Rwal/OL742458/g' $id.fas;done
+for id in $(cat list);do sed -i 's/Splu/MN185459/g' $id.fas;done
+
+线粒体氨基酸同样处理
+cp ../CDS/list .
+for i in $(cat list);do seqkit grep -f id $i.fa >$i.fas;done ##由于我换了外群
+rm *.fa
+for id in $(cat list);do sed -i 's/Hylotelephium_er/NC_072126/g' $id.fas;done
+for id in $(cat list);do sed -i 's/Rcre/NC_05088/g' $id.fas;done
+for id in $(cat list);do sed -i 's/Rjup/Rhodiola_coccine/g' $id.fas;done
+for id in $(cat list);do sed -i 's/Rsac/NC_052735/g' $id.fas;done
+for id in $(cat list);do sed -i 's/Rtan/OL742462/g' $id.fas;done
+for id in $(cat list);do sed -i 's/Rwal/OL742458/g' $id.fas;done
+for id in $(cat list);do sed -i 's/Splu/MN185459/g' $id.fas;done
+
+
+cd 2-tree
+##利用cds构树 (环境：yt)
+for id in $(cat list);do linsi --thread 20 0-raw/$id.fas > 1-mafft/$id.mafft.fas;done
+for id in $(cat list);do trimal -in 1-mafft/$id.mafft.fas -out 2-trim/$id.trim.fas -automated1;done
+perl /home/lx_sky6/software/FASconCAT-G/FASconCAT-G_v1.05.1.pl -s -l
+mv FcC_* ../3-ML &&cd 3-ML
+echo 'MN185459' >outgroup.list
+
+cat FcC_supermatrix.fas | seqkit grep -f outgroup.list | seqkit seq -u -w 0 > outgroup.fa
+cat FcC_supermatrix.fas | seqkit grep -v -f outgroup.list | seqkit seq -u -w 0 > ingroup.fa
+iqtree -s FcC_supermatrix.fas -p FcC_supermatrix_partition.txt -m MFP --mset GTR --rclusterf 10 -B 3000 -T 30
+
+##串联叶绿体线粒体建树
+cd /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/mito13-chro79
+mkdir 1-mito_13 2-chro_79
+##吧数据拷贝过来（由于存在id的不对应）
+@@@@@
+MN185459	MN185459
+NC_050881	NC_05088 ####这里线粒体
+NC_052735	NC_052735
+NC_072126	NC_072126
+OL742458	OL742458
+OL742462	OL742462
+Rhodiola_coccine	Rhodiola_coccine
+@@@@@
+cd 1-mito_13/
+ls *.fas|sed 's/.fas//g' >list
+for id in $(cat list);do sed 's/NC_05088/NC_050881/g' $id.fas >$id.rename.fas;done
+mkdir 1-mafft 2-trim
+for id in $(cat list);do /home/lx_sky6/yt/soft/miniconda3/envs/orthofinder/bin/linsi --thread 20 $id.rename.fas > 1-mafft/$id.mafft.fas;done
+for id in $(cat list);do trimal -in 1-mafft/$id.mafft.fas -out 2-trim/$id.trim.fas -automated1;done
+cd 2-trim
+sed -i 's/ .*//g' *.fas
+cd .. && mkdir 3-mito-chro
+cd 3-mito-chro
+cp ../1-mito_13/*.rename.fas .
+cp ../1-mito_13/2-trim/*.fas .
+perl /home/lx_sky6/software/FASconCAT-G/FASconCAT-G_v1.05.1.pl -s -l
+cd .. 
+mkdir 4-ML && cd 4-ML
+cp ../3-mito-chro/FcC_* .
+nohup iqtree -s FcC_supermatrix.fas -p FcC_supermatrix_partition.txt -m MFP --mset GTR --rclusterf 10 -B 3000 -T 30 &
+
+##明天跑BI
+ 
+
+
+
+
+cd 4-kaks
+cp ../3-CDS-AA/AA/* AA/
+cp ../3-CDS-AA/CDS/*.fas CDS/
+制作一个ref-target的配对文件，所有的cds文件，用tbtools计算
+```
+NC_070357_1	JX088661_1
+NC_070357_1	MF991963_1
+NC_070357_1	MG000589_1
+```
+
+
+
+##
+###((OL742458,(NC_05088,((OL742462,Rhodiola_coccine),NC_052735)))$1,(MN185459,NC_072126));
+export PATH=/home/lx_sky6/software/miniconda3/bin/:$PATH
+
+pamlpip=/home/lx_sky6/czyf/rnaseq_fmj/software/paml_2.3.pl
+cds=/home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/mito_assemble_script/0314_comparate-mito/4-kaks/CDS
+tree=/home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/mito_assemble_script/0314_comparate-mito/4-kaks/input.tree #这里的树文件最好使用无根树
+
+perl $pamlpip -i=$cds -t=$tree -m=ModelAbranchSite -m=NullModelAbranchSite
+python /home/lx_sky6/yt/script/positive_select/branch_site_steve1.py ./run_paml ./prank ##统计正选择位点,手动删除异常值
+
+
+
+##叶绿体正选择
+cd /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/chro_assemble_script/2-positive_select
+cp ../../mito_assemble_script/0314_comparate-mito/4-kaks/input.tree .
+perl $pamlpip -i=$cds -t=$tree -m=ModelAbranchSite -m=NullModelAbranchSite
+python /home/lx_sky6/yt/script/positive_select/branch_site_steve1.py ./run_paml ./prank
+
+
+((Songthela_sp__MW822557,Songthela_hangzhouensis_NC_005924),((Atypus_karschi_MT832081,(Calisoga_longitarsis_EU523754,((Cyriopagopus_hainanus_MN877932,Cyriopagopus_schmidti_NC_005925),(Brachypelma_albiceps_OK298473,OK105082.1)))),(Hypochilus_thorelli_EU523753,(((Loxosceles_similis_MK425700,(Pholcus_sp__HCP_2014_KJ782458,Mesabolivar_sp__ITV1036I1_MH643812)),(Harpactocrates_apennicola_MN052924,(Parachtes_teruelis_MN052921,(Parachtes_riberai_MN052919,(Parachtes_limbarae_MN052922,(Parachtes_ignavus_MN052920,Parachtes_romandiolae_MN052923)))))),((MH752074.1,OQ928354.1),(MW832854.1,((MT920404.1,((MT920409.1,((Parasteatoda_cingulata_OL961319,(OX421982.1,OQ928373.1)),(OQ928365.1,(OQ928370.1,OQ928349.1)))),(((MW178204.1,(Trichonephila_clavipes_LC619787,(OQ928332.1,(MW178205.1,MW178206.1)))),(Cyrtarachne_nagasakiensis_KR259802,((Cyclosa_japonica_MK512575,Cyclosa_argenteoalba_KP862583),((Araniella_displicata_MW822556,(Argiope_ocula_MN331657,(OX387452.1,Argiope_amoena_KJ607907))),((Neoscona_nautica_KR259804,((Neoscona_scylla_MK086023,Neoscona_multiplicans_MK052682),(Neoscona_adianta_KR259805,Neoscona_theisi_KP100667))),((MT920411.1,(MT874494.1,(Hypsosinga_pygmaea_KR259803,OQ928366.1))),((Araneus_quadratus_MT862431,Araneus_diadematus_MT862433),(MW832857.1,(Araneus_angulatus_KU365988,OQ928333.1))))))))),(((MW776436.1,Linyphia_triangularis_MT862426),(MT920401.1,(OQ928326.1,OQ928324.1))),((OW119935.1,(MN615900.1,(Leucauge_celebesiana_MN296353,Leucauge_wulingensis_MN365897))),(OQ928304.1,(OQ928340.1,((Tetragnatha_maxillosa_NC_025775,Tetragnatha_nitens_KP306790),(OQ928305.1,(OY796687.1,((OR241376.1,OR241419.1),((OR241398.1,OR241387.1),((OR241373.1,(OR241381.1,OR241422.1)),((OR241421.1,OR241394.1),(OR241407.1,((OR241390.1,OR241368.1),(OR241392.1,OR241393.1))))))))))))))))),(MW832858.1,(((Heteropoda_venatoria_OP650212,(Amaurobius_fenestralis_MT862432,OX578156.1)),((Desis_jiaxiangi_MW178198,(OQ852483.1,((MT920402.1,OQ928351.1),(Argyroneta_aquatica_MK256613,Pisaura_mirabilis_MT862414)))),((MZ888505.1,MZ888504.1),((OQ928337.1,OQ928336.1),(OQ928296.1,(ON411614.1,(MT920412.1,Agelena_silvatica_KX290739))))))),((((MW832850.1,MW832852.1),(Oxytate_striatipes_KM507783,MW832851.1)),((MW832846.1,(Oxyopes_hupingensis_MK518391,(Oxyopes_sertatus_KM272950,(MT920410.1,OQ928353.1)))),((MT920414.1,(Phoneutria_boliviensis_MZ902035,OP271741.1)),(MN296112.1,((Dolomedes_angustivirgatus_KU354434,MT920407.1),(OQ928358.1,(MT174468.2,((Lycosa_shansia_OK032619,((Lycosa_sp__ON951646,Lycosa_grahami_ON951647),(Lycosa_singoriensis_OK032620,(MW776435.1,ON411615.1)))),(Wadicosa_fidelis_KP100666,((Pardosa_pseudoannulata_OR888932,Pardosa_pusiola_ON118383),(Pardosa_laura_KM272948,(OQ928339.1,(ON411611.1,OQ928301.1))))))))))))),(((ON411612.1,MT920413.1),(MT920405.1,((Plator_insolens_OM397542,(OQ928350.1,OQ928329.1)),((OQ928368.1,MT920408.1),((OQ928374.1,OQ928338.1),((ON411608.1,OQ928361.1),(MW776433.1,OQ928367.1))))))),((Selenops_bursarius_KM114573,((MW776438.1,(Philodromus_sp__MZ507571,ON411613.1)),((Cheiracanthium_insigne_OP785748,Cheiracanthium_triviale_MN334527),(OQ928375.1,MW832845.1)))),(Asemonea_sichuanensis_MN651970,(OQ928323.1,((OQ928369.1,OQ928322.1),(((Cheliceroides_longipalpis_MH891570,(MZ308447.1,(MW832849.1,Phintella_cavaleriei_MW540530))),((Carrhotus_xanthogramma_KP402247,MT874493.1),(MW832855.1,(ON411609.1,MZ603881.1)))),(((OQ928321.1,Phanuelus_gladstone_MT773150),(Parabathippus_shelfordi_OQ429315,(Corythalia_opima_OQ281589,OQ928372.1))),(Habronattus_oregonensis_AY571145,(Epeus_alboguttatus_MH922026,((OQ928371.1,Plexippus_paykulli_KM114572),(Telamonia_vlijmi_KJ598073,(MT920406.1,(MK381265.1,(MW832847.1,OQ928320.1))))))))))))))))))))))));
+
+
+
+
+
+
+
+
+
+
+
+
+##叶绿体分化时间()
+##由于去掉了MN109979和NC_072131种，所以要挑选CDS
+cd /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/chro_assemble_script/0-all/CDS/6-mcmc
+
+mkdir 0-raw
+
+Sedum属的分化时间：17.90 - 19.48 MYA
+Batrachium和整个亚科的分化时间：126.0 - 132.4 MYA
+##转phy格式
+for loci in $(cat ../list); do readal -in ../3-trim/$loci.trim.fas -out ./1-phylip/$loci.phy -phylip3.2; done
+cat 1-phylip/*phy > input.phy
+
+
+##删除枝长等信息
+cat FcC_supermatrix.fas.treefile|sed 's/,/[,/g'|sed 's/:/[:/g'|sed 's/)/[)/g'|awk -F, 'BEGIN{RS="["}{print }'|grep -v ":"|sed 's/)/)[/g'|awk -F, 'BEGIN{FS="["}{print $1}' |awk -F, 'BEGIN{ORS=" "}{print}'|sed 's/ //g' >input.tree
+
+##Rhodiola rhodantha Rhodiola integrifolia 1.67 (>1.35<1.94)
+
+(((NC_053955,MN794334),((NC_053952,(NC_068859,(ON979327,(OK094425,NC_068860)))),((NC_072128,(MN794014,(NC_072129,OK094424))),((NC_072126,(NC_072130,NC_072127)),(MW851201,(ON979330,NC_068863)))))),((MN794333,((NC_071898,(NC_052707,NC_027837)),(NC_023085,(NC_065835,(NC_054184,(MN185459,(NC_064359,MZ519883))))))),(NC_068771,((MN794331,((MN794323,(MN794330,MN794327)'>0.0135<0.0194'),(NC_060682,((NC_052737,MN794325),(NC_060681,(MN794329,(MN794328,MN794326))))))),((NC_063629,(NC_063786,NC_060679)),((MH410216,((OL742461,NC_060675),(OL742459,(OL742458,MN794332)))),((NC_050881,MN794324),((OL742463,(OL742462,NC_060677)),(Rhodiola_coccine,(NC_052736,NC_052735))))))))));
+
+
+
+
+((Songthela_sp__MW822557,Songthela_hangzhouensis_NC_005924),((Atypus_karschi_MT832081,(Calisoga_longitarsis_EU523754,((Cyriopagopus_hainanus_MN877932,Cyriopagopus_schmidti_NC_005925),(Brachypelma_albiceps_OK298473,OK105082.1)))),(Hypochilus_thorelli_EU523753,(((Loxosceles_similis_MK425700,(Pholcus_sp__HCP_2014_KJ782458,Mesabolivar_sp__ITV1036I1_MH643812)),(Harpactocrates_apennicola_MN052924,(Parachtes_teruelis_MN052921,(Parachtes_riberai_MN052919,(Parachtes_limbarae_MN052922,(Parachtes_ignavus_MN052920,Parachtes_romandiolae_MN052923)))))),((MH752074.1,OQ928354.1),(MW832854.1,((MT920404.1,((MT920409.1,((Parasteatoda_cingulata_OL961319,(OX421982.1,OQ928373.1)),(OQ928365.1,(OQ928370.1,OQ928349.1)))),(((MW178204.1,(Trichonephila_clavipes_LC619787,(OQ928332.1,(MW178205.1,MW178206.1)'>.074<.1098'))),(Cyrtarachne_nagasakiensis_KR259802,((Cyclosa_japonica_MK512575,Cyclosa_argenteoalba_KP862583),((Araniella_displicata_MW822556,(Argiope_ocula_MN331657,(OX387452.1,Argiope_amoena_KJ607907))),((Neoscona_nautica_KR259804,((Neoscona_scylla_MK086023,Neoscona_multiplicans_MK052682),(Neoscona_adianta_KR259805,Neoscona_theisi_KP100667))),((MT920411.1,(MT874494.1,(Hypsosinga_pygmaea_KR259803,OQ928366.1))),((Araneus_quadratus_MT862431 #1,Araneus_diadematus_MT862433),(MW832857.1,(Araneus_angulatus_KU365988,OQ928333.1))))))))),(((MW776436.1,Linyphia_triangularis_MT862426),(MT920401.1,(OQ928326.1,OQ928324.1))),((OW119935.1,(MN615900.1,(Leucauge_celebesiana_MN296353,Leucauge_wulingensis_MN365897))),(OQ928304.1,(OQ928340.1,((Tetragnatha_maxillosa_NC_025775,Tetragnatha_nitens_KP306790),(OQ928305.1,(OY796687.1,((OR241376.1,OR241419.1),((OR241398.1,OR241387.1),((OR241373.1,(OR241381.1,OR241422.1)),((OR241421.1,OR241394.1),(OR241407.1,((OR241390.1,OR241368.1),(OR241392.1,OR241393.1))))))))))))'>.173<.485'))'>1.472<1.63'))'>1.50<1.771'),(MW832858.1,(((Heteropoda_venatoria_OP650212,(Amaurobius_fenestralis_MT862432,OX578156.1)),((Desis_jiaxiangi_MW178198,(OQ852483.1,((MT920402.1,OQ928351.1),(Argyroneta_aquatica_MK256613,Pisaura_mirabilis_MT862414)))),((MZ888505.1,MZ888504.1),((OQ928337.1,OQ928336.1),(OQ928296.1,(ON411614.1,(MT920412.1,Agelena_silvatica_KX290739)))))))'>.988<1.285',((((MW832850.1,MW832852.1),(Oxytate_striatipes_KM507783,MW832851.1)),((MW832846.1,(Oxyopes_hupingensis_MK518391,(Oxyopes_sertatus_KM272950,(MT920410.1,OQ928353.1)))),((MT920414.1,(Phoneutria_boliviensis_MZ902035,OP271741.1)),(MN296112.1,((Dolomedes_angustivirgatus_KU354434,MT920407.1),(OQ928358.1,(MT174468.2,((Lycosa_shansia_OK032619,((Lycosa_sp__ON951646,Lycosa_grahami_ON951647),(Lycosa_singoriensis_OK032620,(MW776435.1,ON411615.1)))),(Wadicosa_fidelis_KP100666,((Pardosa_pseudoannulata_OR888932,Pardosa_pusiola_ON118383),(Pardosa_laura_KM272948,(OQ928339.1,(ON411611.1,OQ928301.1))))))))))))),(((ON411612.1,MT920413.1),(MT920405.1,((Plator_insolens_OM397542,(OQ928350.1,OQ928329.1)),((OQ928368.1,MT920408.1),((OQ928374.1,OQ928338.1),((ON411608.1,OQ928361.1),(MW776433.1,OQ928367.1))))))),((Selenops_bursarius_KM114573,((MW776438.1,(Philodromus_sp__MZ507571,ON411613.1)),((Cheiracanthium_insigne_OP785748,Cheiracanthium_triviale_MN334527),(OQ928375.1,MW832845.1)))),(Asemonea_sichuanensis_MN651970,(OQ928323.1,((OQ928369.1,OQ928322.1),(((Cheliceroides_longipalpis_MH891570,(MZ308447.1,(MW832849.1,Phintella_cavaleriei_MW540530))),((Carrhotus_xanthogramma_KP402247,MT874493.1),(MW832855.1,(ON411609.1,MZ603881.1)))),(((OQ928321.1,Phanuelus_gladstone_MT773150),(Parabathippus_shelfordi_OQ429315,(Corythalia_opima_OQ281589,OQ928372.1))),(Habronattus_oregonensis_AY571145,(Epeus_alboguttatus_MH922026,((OQ928371.1,Plexippus_paykulli_KM114572),(Telamonia_vlijmi_KJ598073,(MT920406.1,(MK381265.1,(MW832847.1,OQ928320.1#1 ))))))))))))))))))))))));
+
+
+
+##mcmctree mcmctree.ctl ##12个基因
+
+
+
+
+
+##叶绿体CDS绘制GC3S图
+##多行fa拆分2为单个文件
+ cat FcC_supermatrix.fas|grep '>'|sed 's/>//g' >fas.id
+ mkdir tmp
+ for i in $(cat fas.id);do grep -A 1 -w $i FcC_supermatrix.fas >tmp/$i.fa;done
+##将所有物种的CDS安装物种名串联，可以直接用Fcc_supermitrix.fas
+for i in $(cat list); do seqkit grep -f ../id 0-raw/$i.fas >../$i.fas;done
+cat *.fas >Rjup_chro.cds.fa
+
+##将所有物种的基因按基因组串联
+mkdir tmp
+for species in $(cat ../../78); do cat ../0-123_psg/$species.fas | seqkit seq -n | awk '{print $1}' | sed "s/^/$species-/g" > t1; cat ../0-123_psg/$species.fas | seqkit seq -s -w 0 > t2; paste t1 t2 | seqkit tab2fx | seqkit seq -w 0 > tmp/$species.fas; rm t1 t2; done
+```加个标签
+>accD-JX088661_1
+>accD-MF991963_1
+```
+cd tmp
+cat *.fas >121cds.fa && rm *.fas
+
+
+
+
+上传到http://112.86.217.82:9929/#/tool/alltool/detail/291得到
+```
+Genes	codon No.	GC1	GC2	GC3	GC_all	ENC	GC3s
+Amomum_petaloideum	21623	40.22	31.28	40.1	37.2	55.52	39.6
+MK606408_1	22266	33.79	41.66	36.46	37.3	53.95	36.2
+```
+##文件
+然后整理成如下，记得把GC列改为百分比
+```
+Genes	GC3s	ENC
+Amomum petaloideum	39.6	55.52
+MK606408_1	36.2	53.95
+MH161416_1	36.3	53.97
+```
+然后自己会做ENC，集思惠远画的难看,
+
+
+
+##或者上传到https://galaxy.pasteur.fr/?tool_id=toolshed.pasteur.fr%2Frepos%2Fkhillion%2Fcodonw%2Fcodonw%2F1.4.4&version=1.4.4&__identifer=zwhtdsoycw9网址
+##或者上传到http://112.86.217.82:9929/#/tool/alltool/detail/214整理
+
+得到两个文件
+
+```
+1.
+title                    	Nc	GC3s	
+atpB               	47.48	0.275
+atpA               	46.48	0.192
+```
+```2.
+Phe UUU   12 1.41 Ser UCU 9 1.93
+Leu UUA   13 1.62    	 UCA 9 1.93
+```
+##注意：这里第，1，2，4列可以改成集思慧远的rscu格式[Phe UUU 1.41 1.41]
+###绘制GC3s图
+
+ENC<-function(x){
+  return(2 + x + 29/(x^2+(1-x)^2))
+}
+x <- seq(0,1,by=0.005)
+y <- ENC(x)
+df1<-data.frame(A=x,B=y)
+library(ggplot2)
+df <- read_delim("~/yt/20230106_baimaike/0105_YC_hifi/mito_assemble_script/0314_comparate-mito/6-code/txt", 
+                     "\t", escape_double = FALSE, trim_ws = TRUE)
+ggplot(df1,aes(x=A,y=B))+geom_line(size=1)+
+  geom_point(data=df,aes(x=GC3s,y=ENC))+xlim(0,1)+
+  ylim(0,70)+labs(x="GC3s",y="ENC")+theme_bw()
+
+
+ggplot(df1,aes(x=A,y=B))+geom_line(size=1)+
+  geom_point(data=df,aes(x=GC3s,y=ENC,color=Genes))+xlim(0,1)+
+  ylim(0,70)+labs(x="GC3s",y="ENC")+theme_classic()+
+  geom_text(data=df,aes(x=GC3s,y=ENC,color=Genes,label=Genes))+
+  theme(legend.position="none")
+
+
+ggplot(df1,aes(x=A,y=B))+geom_line(size=1)+
+  geom_point(data=df,aes(x=GC3s,y=ENC,color=gene))+xlim(0,1)+
+  ylim(0,70)+labs(x="GC3s",y="ENC")+theme_classic()+
+  geom_text_repel(data=df,aes(x=GC3s,y=ENC,color=gene,label=gene))+
+  theme(legend.position="none")
+  
+  
+  
+  
+ggplot(df1,aes(x=A,y=B))+geom_line(size=1)+
+  geom_point(data=df,aes(x=GC3s,y=ENC,color=Genes))+xlim(0,1)+
+  ylim(0,70)+labs(x="GC3s",y="ENC")+theme_classic()+
+  geom_text_repel(data=df,aes(x=GC3s,y=ENC,color=Genes,label=Genes),fontface="bold", color="black")+
+  theme(legend.position="none")
+
+##绘制RSCU堆积图，把所有基因（79个）串联为一条CDS
+集思慧远
+##使用RSCU.py计算密码子偏性，得到一个4列文件或者使用mega计算
+```
+TTT, Phe, 0.125, 6
+TTC, Phe, 1.876, 5.5
+TTA,Leu, 0.55, 6
+```
+```绘图
+setwd('C:\\Users\\liu\\Desktop\\1118\\RSCU')
+install.packages('aplot')
+library(ggplot2)
+library(aplot)
+df<-read.csv('Flag.rscu.txt',header=F,stringsAsFactors = F)
+p1<-ggplot(df,aes(fill=as.character(V4),x=V2,y=V3))+
+  geom_bar(position = "stack",stat="identity")+
+  theme_bw()+scale_y_continuous(expand=c(0,0),
+                                limits = c(0,6.2))+
+  theme(legend.position = "none")+labs(y="RSCU",x="")
+#geom_text(aes(label=V1),position=position_stack(vjust=0.5))
+pdf('Flag.pdf')
+p1
+p2<-ggplot(df,aes(x=V2,y=V4))+
+  geom_label(aes(label=V1,fill=as.character(V4)),
+             size=2)+
+  labs(x="",y="")+ylim(3.4,6.1)+
+  theme_minimal()+
+  theme(legend.position = "none",
+        axis.text = element_blank(),
+        axis.ticks = element_blank(),
+        panel.grid = element_blank())
+
+
+p1%>%
+  insert_bottom(p2,height = 0.3)
+dev.off()
+```
+##或者直接用集思会远http://112.86.217.82:9929/#/tool/alltool/detail/287绘制rscu
+
+
+
+
+
+
+
+##计算各个基因的kaks值
+集思慧远：http://112.86.217.82:9929/#/tool/alltool/detail/305
+上传线粒体和叶绿体的gb文件（注意一个一个上传）参考都选择的Hylotelephium erythrostictum物种。
+将kaks_calculator下面的txt传到服务器批量操作
+rm *_2.kaks.txt
+ls *|sed 's/.kaks.txt//g'  >list
+for id in $(cat list); do cat $id.kaks.txt|sed -n '2p'|cut -d '       ' -f3,4 >$id.kaks;done
+for id in $(cat list);do sed -i "s/^/$id-/g" $id.kaks;done  ##记得不要用‘’号。
+cat *.kaks >all_Akus_mt.kaks.txt
+#再到excell中处理
+
+整理成如下格式
+```
+gene	Group	dS
+accD	accD	0.014323
+accD	accD	0.0162609
+accD	accD	0.0133503
+accD	accD	0.0216871
+```
+网址https://www.bic.ac.cn/ImageGP/index.php/Home/Index/Boxplot.html绘制
+
+
+##正选择分析
+##删除不全的基因，clpP, infA,petB,petD, pbf1,psbN, rpl16，rpl20，rps3，ycf15，ycf1
+##一共68个
+for id in $(cat gene.list); do grep '>' filter/$id.fas|wc -l >number/$id.txt;done
+ls filter/|sed 's/.fas//g' >gene.list
+cat number/* >number.txt
+paste gene.list number.txt |grep -v '48'|cut -d '        ' -f1 >remove.gene
+grep -vf ../7-time/remove.gene ../7-time/gene.list  >gene.list
+
+
+
+
+
+
+##检测细胞器TEs
+网址：https://www.girinst.org/censor/index.php ##选择Viridippantae数据库
+
+
+
+
+
+
+利用MannWhitney U计算
+test <- read_delim("~/yt/20230106_baimaike/0105_YC_hifi/mito_assemble_script/0314_comparate-mito/test","\t", escape_double = FALSE, trim_ws = TRUE)
+with(test,wilcox.test(cpds, mtds, alternative = "two.sided", exact = FALSE))
+
+dn.test <- read_delim("~/yt/20230106_baimaike/0105_YC_hifi/mito_assemble_script/0314_comparate-mito/dn.test", 
+                 "\t", escape_double = FALSE, trim_ws = TRUE)
+with(dn.test,wilcox.test(cpdn, mtdn, alternative = "two.sided", exact = FALSE))
+
+##格式如下test
+```
+cpdn    mtdn
+0.0162609       0.00362032
+0.0049338       0
+0.0086168       0.0227428
+0.00980168      0.00317982
+```
+W = 784, p-value = 0.02137
+```
+cpds    mtds
+0.162148        0.0143425
+0.0963801       0.00715245
+0.0541874       0.00840182
+0.125337        0.00301407
+```
+W = 1806, p-value = 2.909e-07
+
+
+
+##tbtools检测细胞器内的重复
+blast比对得到out文件（tab格式）
+```{类似这样}
+# BLASTN 2.12.0+
+# Query: tig00000018 len=171929 reads=4701 class=contig suggestRepeat=no suggestBubble=no suggestCircular=yes trim=8264-164144
+# Database: cp.fa.TBtoolsDB
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 21 hits found
+tig00000018	tig00000018	100.000	171929	0	0	1	171929	1	171929	0.0	3.175e+05
+tig00000018	tig00000018	99.996	26240	0	1	145690	171929	59341	33103	0.0	48449
+tig00000018	tig00000018	99.996	26240	0	1	33103	59341	171929	145690	0.0	48449
+tig00000018	tig00000018	99.975	16103	0	4	33049	49148	16102	1	0.0	29711
+tig00000018	tig00000018	99.975	16103	0	4	1	16102	49148	33049	0.0	29711
+```
+可以看出145690	171929	59341	33103是重复的，去genrious中删除。
+
+
+
+
+##tbtools检测细胞器之间的基因转移
+##利用http://shinycircos.ncpgr.cn/绘制细胞起之间的共线性。
+需要chr长度.txt, link.txt，track.
+##link.txt就是blastn的结果修改
+##track就是细胞器基因的统计修改（包括所在染色体，起始，终止，方向）
+```chrlength.txt
+cp      1       154449
+mt      1       425319
+```
+```link.txt {blast获得}
+chr1	start1	end1	chr2	start2	end2	color
+cp	75133	76333	mt	206538	207722	a
+cp	67498	68739	mt	211110	212324	a
+```
+```track (geniousLi里面获取基因正负)
+chr	start	end	value
+cp	59946	61421	0.5
+cp	10714	12237	-0.5
+cp	55603	57099	-0.5
+mt	271289	271777	0.5
+mt	269540	270133	0.5
+```
+
+
+##种间共线性
+##karyotype_dual_comparison格式
+Chr     Start   End     fill    species size    color
+1       1       128593  969696  R_chrysanthemifolia     12      252525
+2       1       80447   969696  R_chrysanthemifolia     12      252525
+1       1       194106  969696  R_crenulata     12      252525
+
+###synteny_dual_comparison格式（将blast的结果变成这个格式）
+Species_1       Start_1 End_1   Species_2       Start_2 End_2   fill
+1       177144  195057  1       250934  233025  ff7f50
+1       142533  156749  1       104160  89943   ff7f50
+1       102339  112013  1       21995   12321   ff7f50
+1       165568  173924  1       221029  212672  ff7f50
+1       80099   87789   1       33037   25347   ff7f50
+
+
+install.packages('RIdeogram')
+library(readr)
+library(RIdeogram)
+karyotype_dual_comparison <- read_delim("karyotype_dual_comparison.txt", 
+                                        delim = "\t", escape_double = FALSE, 
+                                        trim_ws = TRUE)
+synteny_dual_comparison <- read_delim("synteny_dual_comparison.txt", 
+                                      delim = "\t", escape_double = FALSE, 
+                                      trim_ws = TRUE)
+ideogram(karyotype = karyotype_dual_comparison, synteny = synteny_dual_comparison)
+convertSVG("chromosome.svg", device = "png")
+svg2pdf("chromosome.svg")
+
+
+
+##细胞器圈图（包含内部的重复）
+##1. 染色体长度文件和link文件
+```chrlength.txt
+Chr1	154449
+```
+```link.txt
+Chr1	162069	425319	Chr1	162069	425319
+Chr1	1	161968	Chr1	1	161968
+Chr1	329249	342345	Chr1	148872	161968
+Chr1	148872	161968	Chr1	329249	342345
+```
+##利用tbtools的advanced circos绘制
+
+
+
+
+##染色体重排
+genrious中的mauve检测重排，geseq绘图然后ai生成
+
+
+
+
+##
+genrious-anotation导出参考(从小到大排序)-修改
+##参考/Users/apple/Desktop/乌头属/909/cp/7-mvsta/参考.txt；记得文本上传
+
+dnasp(导入mafft之后的fa结果)，复制dnasp生成的表格
+IRscope，顺序反的，用r包,在细胞器脚本文件还在(IRscope-main)
+
+
+##选择压力分析
+((a,b)$1,c)
+
+##1.branch模型
+结果为找到两支的w值，来判断选择压力。通常认为，ω > 1表明有正选择（Positive Selection）效应，即有些有利突变正受到选择；ω = 1不受选择，即中性进化（Neutral Evolution）；如果0 < ω < 1，则认为有纯化选择（Negative or Purifying Selection）作用，ω值越小，说明受到的负选择压越大，氨基酸序列越保守。
+##2. branch-site模型
+##结果找到正选择基因和位点。
+##/home/lx_sky6/czyf/rnaseq_fmj/software/paml_2.3.pl的cpu默认是30
+perl  paml_2.3.pl -i=/home/lx_sky6/yt/0713_wutou/11-positive4/CDS  -t=/home/lx_sky6/yt/0713_wutou/11-positive4/input.tree  -m=Model01ratio -m=Model2RatioBranch
+
+###step1 lineage1
+(((((((((KT820669_1,(((((KT820670_1,NC_066973_1),NC_031420_1),MK782811_1),this_study),(KU556690_1,KY407559_1))),(MK782813_1,NC_080244_1)),NC_029829_1),NC_031410_1),NC_031423_1),(((((MW839578_1,NC_041579_1),NC_056280_1),(NC_061321_1,NC_061703_1)),(NC_038098_1,NC_061704_1)),(((((MZ959044_1,NC_061555_1),(NC_038096_1,NC_038097_1)),(NC_038094_1,NC_038095_1)),(NC_061702_1,(NC_071746_1,ON751949_1))),(((NC_058692_1,OK539525_1),OK323949_1),(NC_061553_1,NC_061700_1))))),NC_050689_1),NC_031421_1),(((MF186593_1,(((MN648400_1,((MN967020_1,NC_035894_1),NC_057536_1)),NC_036358_1),NC_036357_1)),((MK253470_1,NC_036359_1),NC_072898_1)),MW817090_1)$1);
+##null假设
+lnL(ntime: 92  np: 94):   -345.297589      +0.000000
+omega (dN/dS) =  0.00010
+
+##备选假设
+lnL(ntime: 92  np: 95):   -345.297589      +0.000000
+w (dN/dS) for branches:  0.00010 0.00010
+
+
+##step2 lineage 2
+(((((((((KT820669_1,(((((KT820670_1,NC_066973_1),NC_031420_1),MK782811_1),this_study),(KU556690_1,KY407559_1))),(MK782813_1,NC_080244_1)),NC_029829_1),NC_031410_1),NC_031423_1),(((((MW839578_1,NC_041579_1),NC_056280_1),(NC_061321_1,NC_061703_1)),(NC_038098_1,NC_061704_1)),(((((MZ959044_1,NC_061555_1),(NC_038096_1,NC_038097_1)),(NC_038094_1,NC_038095_1)),(NC_061702_1,(NC_071746_1,ON751949_1))),(((NC_058692_1,OK539525_1),OK323949_1),(NC_061553_1,NC_061700_1))))),NC_050689_1),NC_031421_1)$1,(((MF186593_1,(((MN648400_1,((MN967020_1,NC_035894_1),NC_057536_1)),NC_036358_1),NC_036357_1)),((MK253470_1,NC_036359_1),NC_072898_1)),MW817090_1));
+
+##null假设
+lnL(ntime: 92  np: 94):   -345.297589      +0.000000
+omega (dN/dS) =  0.00010
+
+##备选假设
+lnL(ntime: 92  np: 95):   -345.297589      +0.000000
+w (dN/dS) for branches:  0.00010 0.00010
+
+
+##结果在~/yt/0713_wutou/11-positive4中
+
+
+
+
+mvstia
+
+将gb文件上传到http://112.86.217.82:9929/#/tool/alltool/detail/272得到mvstia的输入文件，再把文件给https://genome.lbl.gov/cgi-bin/VistaInput网站
+参考的物种放到第一个即可。
+```
+https://pipeline.lbl.gov/cgi-bin/textBrowser2?act=mvista&run=u177-FIuvx2kB
+```
+
+
+
+##RNA编辑
+
+##使用hisat2
+export PATH=/home/lx_sky6/software/miniconda3/envs/rna_fmj/bin/:$PATH
+cd /home/lx_sky6/gxm/403_RNAediting
+fastp --in1 Unknown_BT415-0010001_good_1.fq.gz  --in2 Unknown_BT415-0010001_good_2.fq.gz  --out1 Mbet_1.fq.gz --out2 Mbet_2.fq.gz -h fastp.html -j --json fastp.json --thread 50
+
+export PATH=/home/lx_sky6/software/miniconda3/bin/:$PATH
+hisat2-build -p 16 Rhodiola_coccinea.fasta  Rhodiola_coccinea.fasta
+hisat2  -x Meconopsis_betonicifolia.fasta -p 36 -1 Mbet_1.fq.gz -2 Mbet_2.fq.gz --min-intronlen 8000000 --no-unal |/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools sort -m 10G -@ 10  > Mbet.rna.bam
+
+##或者使用bowtie2
+bowtie2-build Meconopsis_betonicifolia.fasta Meconopsis_betonicifolia.fasta
+bowtie2 -p 30 --local -x Meconopsis_betonicifolia.fasta -1 Mbet_1.fq.gz -2 Mbet_1.fq.gz -S Mbet.sam
+##排序
+/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools view -bS Mbet.sam > Mbet.bam
+/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools view -bF 4 Mbet.bam > Mbet_filter.bam ##因此，假设我们需要取比对上的reads，可以使用-F 4
+
+统计：
+forward:只有ct或者tc
+revise：只有ga或者ag
+
+
+
+##绘制测序深度覆盖图(yt/python3.9环境)
+https://www.protocols.io/view/generating-sequencing-depth-and-coverage-map-for-o-4r3l27jkxg1y/v1?step=4
+```
+
+#!/usr/bin/bash
+
+bwa mem -t 30  62_HNYZ1.fasta    /public/ayuan/0416-SC_reseq/MJ20250326134-MJ-D-20250402003-袁涛-动植物基因组WGS纯测序-68个样本/MJ-D-20250402003/rawdata/L1EJD0204246-HNYZ_1.R1.raw.fastq.gz  /public/ayuan/0416-SC_reseq/MJ20250326134-MJ-D-20250402003-袁涛-动植物基因组WGS纯测序-68个样本/MJ-D-20250402003/rawdata/L1EJD0204246-HNYZ_1.R2.raw.fastq.gz  2>L1EJD0204246-HNYZ.bwa.log |  /home/lx_sky6/software/miniconda3/envs/yt/bin/samtools sort -@ 16 -m 24G -o L1EJD0204246-HNYZ.sort.bam -
+
+/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools view -bF 12 L1EJD0204246-HNYZ.sort.bam  > out.12F.bam
+
+/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools sort -@ 8 out.12F.bam -o sort_out.12F.bam
+
+/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools depth sort_out.12F.bam > sort_out.12F.bam.txt
+
+```

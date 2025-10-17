@@ -1,0 +1,47 @@
+##参考https://github.com/marcelauliano/MitoHiFi
+
+##Conda安装: Partially Installing Dependencies with Conda
+```
+#Clone MitoHiFi git repo
+git clone https://github.com/marcelauliano/MitoHiFi.git
+
+#create a conda environment with our yml file that is inside MitoHiFi/environment
+conda env create -n mitohifi_env -f MitoHiFi/environment/mitohifi_env.yml 
+(mitohifi_env) python MitoHiFi/src/mitohifi.py -h
+```
+
+#1 从reads开始组装(输入为fa格式)
+##1.1下载一个最近物种的参考
+```
+python /home/lx_sky6/yt/soft/MitoHiFi/src/findMitoReference.py --species "Carex parvula" --outfolder ./ --min_length 14000
+
+output is written to ./NC_068626.1.[gb,fasta]
+```
+##1.2 从reads开始组装
+```
+python /home/lx_sky6/yt/soft/MitoHiFi/src/mitohifi.py -r SRR16960955.fastq -f NC_068626.1.fasta -g NC_068626.1.gb -a plant -t 60 -o 1 
+```
+###不靠谱
+
+
+##2. 从contigs开始组装
+##2.1 下载参考fasta
+```
+cd /home/lx_sky6/yt/0729_Carex/Juncus/mitoHiFi
+python /home/lx_sky6/yt/soft/MitoHiFi/src/findMitoReference.py --species "Carex parvula" --outfolder ./ --min_length 14000
+```
+
+##2.2 组装contigs
+###我用get_organelle组装了一下contigs
+```
+export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/GetOrganelle/bin/:$PATH
+
+get_organelle_from_reads.py  -1 /data/0.user_data/lx_sky6/yt/Juncus/Juncus_inflexus_NGS/R1.fq  -2 /data/0.user_data/lx_sky6/yt/Juncus/Juncus_inflexus_NGS/R2.fq  -o  829 -R 15 -k 21,45,65,85,105 -w 100 -P 1000000 -F embplant_mt  -t 60
+```
+
+##2.3 从contig里面挑选contigs组装
+```
+python /home/lx_sky6/yt/soft/MitoHiFi/src/mitohifi.py -c /home/lx_sky6/yt/0729_Carex/Juncus/824.bak/extended_spades/contigs.fasta  -f NC_069588.1.fasta -g NC_069588.1.fasta -a plant -t 60 -o 1
+```
+
+
