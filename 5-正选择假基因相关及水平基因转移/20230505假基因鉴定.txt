@@ -1,0 +1,253 @@
+
+##step1. 准备文件
+mkdir 31_genBlastA_Genewise && cd 31_genBlastA_Genewise
+cp ../10-EVM/4-evm-summary/genome.Rhodiola_juparensis.fa .
+cp ../10-EVM/3-evm/EVM.all.gff .
+
+gffread EVM.all.gff   -g genome.Rhodiola_juparensis.fa -y Rjup_protein.fasta -x Rjup_cds.fasta
+
+##step2. 下载安装blast（不是blast+）或者wublast
+wget https://ftp.ncbi.nlm.nih.gov/blast/executables/legacy.NOTSUPPORTED/2.2.26/blast-2.2.26-x64-linux.tar.gz
+tar -zxvf blast-2.2.26-x64-linux.tar.gz
+export PATH=$PATH:/home/lx_sky6/yt/soft/blast-2.2.26/bin/
+
+##step3.  屏蔽基因组注释出来的基因及建库
+##export PATH=$PATH:/home/lx_sky6/yt/soft/miniconda3/envs/maker/bin/
+perl ../repeatMasker_gene.pl -g /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/10-EVM/4-evm-summary/EVM.all.gff -fa /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/10-EVM/4-evm-summary/genome.Rhodiola_juparensis.fa -o genome_mask.fa
+
+/home/lx_sky6/yt/soft/blast-2.2.26/bin/formatdb  -i genome_mask.fa -p F -v 16000
+
+
+##step4. 对pep序列文件ID转换及分割蛋白文件
+perl /home/lx_sky6/yt/script/04.pseudogene-prediction/Convert_Id_pep.pl -pep /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/10-EVM/3-evm/Rjup_protein.fasta -k A -od ./pep_temp/
+
+##((perl /home/lx_sky6/yt/script/04.pseudogene-prediction/Convert_Id_pep.pl -pep /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/31_genBlastA_Genewise/all_pep/all.pep -k A -od ./pep_temp)) ##4	个物种
+
+mkdir 1.geneBlastA/temp.A
+perl /home/lx_sky6/yt/script/04.pseudogene-prediction/cut_fa_file_to_dir.pl -mRNA /home/lx_sky6/yt/script/04.pseudogene-prediction/test/pep_temp/A.convert.pep -cut 200  -od ./1.geneBlastA/temp.A
+
+##((perl /home/lx_sky6/yt/script/04.pseudogene-prediction/cut_fa_file_to_dir.pl -mRNA ./pep_temp/A.convert.pep -cut 200  -od ./1.geneBlastA/temp.A)) ##4个物种
+
+##step5. 利用genBlastA v1.0.4对上述新的基因组进行同源基因预测
+conda activate yt
+conda install genblasta
+
+##串联计算慢
+##for i in $(cat list); do genblastA  -P blast -pg tblastn -q $i -t ../../genome_mask.fa -p T -e 1e-5 -g T -f F -a 0.5 -d 100000 -r 10 -c 0.5 -s 0 -o $i.out;done
+
+并行计算快
+cd 1.geneBlastA/temp.A/
+ls *.fa|sed 's/A.convert.pep.//g'|sed 's/.fa//g'|sort -u >number
+awk "{print $1}" number |xargs -i echo genblastA  -P blast -pg tblastn -q /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/31_genBlastA_Genewise/Rjup_pep/1.geneBlastA/temp.A/A.convert.pep.{}.fa -t /home/lx_sky6/yt/script/04.pseudogene-prediction/test/genome_mask.fa -p T -e 1e-5 -g T -f F -a 0.5 -d 100000 -r 10 -c 0.5 -s 0 -o /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/31_genBlastA_Genewise/Rjup_pep/1.geneBlastA/temp.A/{}.out  >genblastA.sh
+
+##((awk "{print $1}" number |xargs -i echo genblastA  -P blast -pg tblastn -q /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/31_genBlastA_Genewise/all_pep/1.geneBlastA/temp.A/A.convert.pep.{}.fa -t /home/lx_sky6/yt/script/04.pseudogene-prediction/test/genome_mask.fa -p T -e 1e-5 -g T -f F -a 0.5 -d 100000 -r 10 -c 0.5 -s 0 -o /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/31_genBlastA_Genewise/all_pep/1.geneBlastA/temp.A/{}.out  >genblastA.sh)) ##4个物种
+
+
+##step6.修改genblastA.sh为可执行的bash脚本(加以下内容)
+#!/usr/bin/bash
+export PATH=/home/lx_sky6/software/miniconda3/envs/yt/bin:$PATH
+cd /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/31_genBlastA_Genewise/Rjup_pep/1.geneBlastA/temp.A
+
+
+##提交给pbs计算
+export PATH=/home/lx_sky6/software/miniconda3/envs/yt/bin:$PATH
+mpirun -np 30 bash /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/31_genBlastA_Genewise/Rjup_pep/1.geneBlastA/temp.A/genblastA.sh
+
+
+##step7. 合并为一个文件
+cat *.out >../Psedogene.total.blastHSP.out  
+
+####step8. 处理比对结果
+perl ../../Deal_GeneBlastA_scoreArr.pl -i Psedogene.total.blastHSP.out -k Rjup.A -od ./ -threshold_cov 80  -threshold_sim 80 -one_cov 50 -one_sim 50 -acc_dis_cov 2  -acc_dis_sim 2  -cov_weight 1 -sim_weight 1
+
+##perl /home/lx_sky6/yt/script/04.pseudogene-prediction/Deal_GeneBlastA_scoreArr.pl -i Psedogene.total.blastHSP.out -k all.A -od ./ -threshold_cov 80  -threshold_sim 80 -one_cov 50 -one_sim 50 -acc_dis_cov 2  -acc_dis_sim 2  -cov_weight 1 -sim_weight
+
+
+##step9. 提取genblastA结果
+cd ../..
+perl select_pep.pl -o Rjup -od  ./test/1.geneBlastA/  -i /home/lx_sky6/yt/script/04.pseudogene-prediction/test/1.geneBlastA/Rjup.A.bmk.solar.res
+
+##perl /home/lx_sky6/yt/script/04.pseudogene-prediction/select_pep.pl -o all -od  ./1.geneBlastA/ -i /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/31_genBlastA_Genewise/all_pep/1.geneBlastA/all.A.bmk.solar.res
+
+
+##step10. 根据genblastA结果提取潜在的蛋白和核酸序列用于genewise预测
+cd /home/lx_sky6/yt/script/04.pseudogene-prediction/test
+perl ../Extract_scaf_pep.pl -mysolar 1.geneBlastA/Rjup.Merge.pep.bmk.solar.res  -scaf genome_mask.fa -k Rjup -extend 1000 -od 2.genewise   -pep ./pep_temp/A.convert.pep ###注意这里的-k 一定要和前面保持一致 ##19291
+
+##perl /home/lx_sky6/yt/script/04.pseudogene-prediction/Extract_scaf_pep.pl -mysolar 1.geneBlastA/all.Merge.pep.bmk.solar.res  -scaf /home/lx_sky6/yt/script/04.pseudogene-prediction/test/genome_mask.fa -k all -extend 1000 -od 2.genewise   -pep ./pep_temp/A.convert.pep ##19472
+
+
+
+
+##step11. genewise预测（比对时名字会被截断（少于15个字符），但似乎并不影响结果）
+由于genewise每次只能计算一个文件中的一条序列，所以要进行拆分
+perl ../../cut_fa_file_to_dir.pl  -mRNA extract.homo.seq -cut 1 -od split_seq/
+perl ../../cut_fa_file_to_dir.pl  -mRNA extract.homo.pep -cut 1 -od split_pep
+
+##perl /home/lx_sky6/yt/script/04.pseudogene-prediction/cut_fa_file_to_dir.pl  -mRNA extract.homo.seq -cut 1 -od split_seq/
+##perl /home/lx_sky6/yt/script/04.pseudogene-prediction/cut_fa_file_to_dir.pl  -mRNA extract.homo.pep -cut 1 -od split_pep/
+cd pep
+ls *.fa |sed 's/extract.homo.pep.//g'|sed 's/.fa//g'|sort -u >../list
+cd ..
+
+##串联慢## 
+for id in $(cat list); do genewise split_pep/extract.homo.pep.$id.fa split_seq/extract.homo.seq.$id.fa ;done >genewise.log
+
+并联快
+awk '{print $1}' list | xargs -i echo  genewise /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/31_genBlastA_Genewise/Rjup_pep/2.genewise/split_pep/extract.homo.pep.{}.fa  /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/31_genBlastA_Genewise/Rjup_pep/2.genewise/split_seq/extract.homo.seq.{}.fa  '>' extract.homo.{}.out >genewise.sh
+
+##pbs运行
+mpirun -np 30 bash genewise.sh
+
+for id in $(cat list); do cat extract.homo.$id.out >>result/all_genewise.out;done ##合并
+
+
+## step12 .提取
+perl ../../extract_pseudogene.V.0.2.pl -i1 all_genewise.out -i2 extract.homo.pep -o all_genewise.out.gff  -Identity 0.95   -cover 0.95
+
+
+##step13. 生成gff
+conda activate /home/lx_sky6/software/miniconda3/bin/activate
+perl /home/lx_sky6/yt/script/04.pseudogene-prediction/produce_gff.pl -i all_genewise.out.gff -id /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/31_genBlastA_Genewise/Rjup_pep/pep_temp/A.newID_Vs_originalID -VS /home/lx_sky6/yt/script/04.pseudogene-prediction/test/genome_mask.fa.contigVsScaffold.id -key Rjup -o  PseuGene.gff3  -fa /home/lx_sky6/yt/script/04.pseudogene-prediction/test/genome_mask.fa.real ##324个
+
+##perl /home/lx_sky6/yt/script/04.pseudogene-prediction/produce_gff.pl -i all_genewise.out.gff -id /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/31_genBlastA_Genewise/all_pep/pep_temp/A.newID_Vs_originalID -VS /home/lx_sky6/yt/script/04.pseudogene-prediction/test/genome_mask.fa.contigVsScaffold.id -key Rjup -o  PseuGene.gff3  -fa /home/lx_sky6/yt/script/04.pseudogene-prediction/test/genome_mask.fa.real ##321个
+
+##解释
+less PseuGene.gff3.count|awk '$1==1 {print $0}'|awk '{sum+=$1} END{print sum}' ##324个
+最后一步只匹配这里是1次的结果。发生多个突变得概率还是低，保留容易引入很多假的。所以选择的唯一的结果。
+
+
+
+
+
+
+
+##后续
+##ParaAT比对
+
+cat PseuGene.gff3.tmp|cut -d '      ' -f9|sed 's/ID=//g'|sed 's/;Homolog=/\t/g'|sed 's/;;//g' >1-kaks/sample.pairs
+cat PseuGene.gff3.faa|sed 's/ Homolog=.*//g' >1-kaks/pseduo.faa
+cat PseuGene.gff3.fa|sed 's/ Homolog=.*//g'  >1-kaks/pseduo.fna
+cat ../PseuGene.gff3.faa homo_pseduo.faa >all.pep
+cat ../PseuGene.gff3.fa homo_pseduo.fna >all.cds
+
+echo "24" >proc
+ParaAT.pl  -g -t -h sample.pairs  -n all.cds -a all.pep  -m mafft -p proc -f axt -o sample.paraat 2> paraat.log ##-g移除比对有gap的密码子，-t移除mismatched codons；-o指定生成目录；
+
+
+##KaKs_Calculator可计算比对好的CDS序列的Ka和Ks。
+for i in `ls *axt`;do KaKs_Calculator -i $i -o ${i}_yn.kaks -m YN;done  #用YN模型计算每个gene对的KaKs，生成四列数据，gene对，Ka，Ks，Ka/Ks
+for i in `ls |grep "_yn.kaks"`;do awk 'NR>1{print $1"\t"$3"\t"$4"\t"$5}' $i >>../all.kaks;done  #合并kaks到all.kaks文件
+
+
+##计算4dTV
+for i in `ls *axt`;do perl /home/lx_sky6/yt/script/4DTv-master/axt2one-line.py $i ${i}.one-line;done #多行axt文件转换成单行
+ls |grep "axt.one-line"|while read id;do perl /home/lx_sky6/yt/script/4DTv-master/calculate_4DTV_correction.pl $id > ${id%%one-line}4dtv;done  #计算4dtv值，生成两列数据，gene对，4dtv
+for i in `ls |grep "4dtv"`;do awk 'NR>1{print $1"\t"$3}' $i >>../all.4dtv;done #合并4dtv值到all.4dtv
+
+
+
+
+
+##提取上游2000bp
+##提取gff文件的所有基因位置,并转换成bed格式
+Chr7    54220499        54227088        ID=CYP711_up    .       +
+
+##提取
+seqkit subseq --bed CYP711.bed -u 2000 -o up2000.fa /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/10-EVM/4-evm-summary/genome.Rhodiola_juparensis.fa
+
+
+
+
+
+
+
+
+
+
+
+##大花红景天
+
+
+cd ~/yt/20230106_baimaike/0105_YC_hifi/31_genBlastA_Genewise/dh_pep
+export PATH=$PATH:/home/lx_sky6/software/miniconda3/bin/
+
+##屏蔽已经注释的基因
+perl /home/lx_sky6/yt/script/04.pseudogene-prediction/repeatMasker_gene.pl -g /home/lx_sky6/yxl/zangyaohongjingtian/complete/dh/EVM.dh.gff -fa /home/lx_sky6/yxl/zangyaohongjingtian/complete/dh/dh_hic.fasta -o dh_genome_mask.fa
+##建库
+/home/lx_sky6/yt/soft/blast-2.2.26/bin/formatdb  -i dh_genome_mask.fa -p F -v 16000
+
+
+##蛋白重命名
+perl /home/lx_sky6/yt/script/04.pseudogene-prediction/Convert_Id_pep.pl -pep /home/lx_sky6/yxl/zangyaohongjingtian/complete/dh/dh.protein.fasta -k A -od ./pep_temp/
+
+##分隔蛋白
+mkdir 1.geneBlastA/ && cd 1.geneBlastA
+mkdir temp.A && cd ../
+
+perl /home/lx_sky6/yt/script/04.pseudogene-prediction/cut_fa_file_to_dir.pl -mRNA ~/yt/20230106_baimaike/0105_YC_hifi/31_genBlastA_Genewise/dh_pep/pep_temp/A.convert.pep -cut 200  -od ./1.geneBlastA/temp.A
+
+
+
+##批量生成脚本，并行跑
+cd 1.geneBlastA/temp.A/
+conda activate yt 
+
+ls *.fa|sed 's/A.convert.pep.//g'|sed 's/.fa//g'|sort -u >number
+
+awk "{print $1}" number |xargs -i echo genblastA  -P blast -pg tblastn -q /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/31_genBlastA_Genewise/dh_pep/1.geneBlastA/temp.A/A.convert.pep.{}.fa -t /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/31_genBlastA_Genewise/dh_pep/dh_genome_mask.fa -p T -e 1e-5 -g T -f F -a 0.5 -d 100000 -r 10 -c 0.5 -s 0 -o /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/31_genBlastA_Genewise/dh_pep/1.geneBlastA/temp.A/{}.out  >genblastA.sh
+
+
+##修改开头genblastA.sh
+#!/usr/bin/bash
+export PATH=/home/lx_sky6/software/miniconda3/envs/yt/bin:$PATH
+cd /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/31_genBlastA_Genewise/dh_pep/1.geneBlastA/temp.A
+
+##运行pbs
+#!/bin/bash
+#PBS -l nodes=1:ppn=60
+#PBS -l walltime=999:00:00
+
+cd /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/31_genBlastA_Genewise/dh_pep/1.geneBlastA/temp.A
+export PATH=/home/lx_sky6/software/miniconda3/envs/yt/bin:$PATH
+mpirun -np 60 bash /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/31_genBlastA_Genewise/dh_pep/1.geneBlastA/temp.A/genblastA.sh
+
+##合并为一个文件
+cat *.out >../Psedogene.total.blastHSP.out  
+
+####step8. 处理比对结果
+perl /home/lx_sky6/yt/script/04.pseudogene-prediction/Deal_GeneBlastA_scoreArr.pl -i Psedogene.total.blastHSP.out -k dh.A -od ./ -threshold_cov 80  -threshold_sim 80 -one_cov 50 -one_sim 50 -acc_dis_cov 2  -acc_dis_sim 2  -cov_weight 1 -sim_weight 1
+
+##step9. 提取genblastA结果
+cd ../..
+perl /home/lx_sky6/yt/script/04.pseudogene-prediction/select_pep.pl -o dh -od  /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/31_genBlastA_Genewise/dh_pep/1.geneBlastA/  -i /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/31_genBlastA_Genewise/dh_pep/1.geneBlastA/dh.A.bmk.solar.res
+
+##step10. 根据genblastA结果提取潜在的蛋白和核酸序列用于genewise预测
+cd /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/31_genBlastA_Genewise/dh_pep
+perl /home/lx_sky6/yt/script/04.pseudogene-prediction/Extract_scaf_pep.pl -mysolar /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/31_genBlastA_Genewise/dh_pep/1.geneBlastA/dh.Merge.pep.bmk.solar.res  -scaf dh_genome_mask.fa -k dh -extend 1000 -od 2.genewise   -pep ./pep_temp/A.convert.pep ###注意这里的-k 一定要和前面保持一致
+
+##step11. genewise预测（比对时名字会被截断（少于15个字符），但似乎并不影响结果）
+由于genewise每次只能计算一个文件中的一条序列，所以要进行拆分
+perl  /home/lx_sky6/yt/script/04.pseudogene-prediction/cut_fa_file_to_dir.pl  -mRNA extract.homo.seq -cut 1 -od split_seq/
+perl /home/lx_sky6/yt/script/04.pseudogene-prediction/cut_fa_file_to_dir.pl  -mRNA extract.homo.pep -cut 1 -od split_pep
+cd split_pep
+ls *.fa |sed 's/extract.homo.pep.//g'|sed 's/.fa//g'|sort -u >../list
+cd ..
+
+并联快
+awk '{print $1}' list | xargs -i echo  genewise /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/31_genBlastA_Genewise/dh_pep/2.genewise/split_pep/extract.homo.pep.{}.fa  /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/31_genBlastA_Genewise/dh_pep/2.genewise/extract.homo.seq.{}.fa  '>' extract.homo.{}.out >genewise.sh
+
+##pbs运行
+mpirun -np 60 bash genewise.sh
+
+for id in $(cat list); do cat extract.homo.$id.out >>all_genewise.out;done ##合并
+
+##提取
+perl  /home/lx_sky6/yt/script/04.pseudogene-prediction/extract_pseudogene.V.0.2.pl -i1 all_genewise.out -i2 extract.homo.pep -o all_genewise.out.gff  -Identity 0.95   -cover 0.95
+
+
+##step13. 生成gff
+conda activate /home/lx_sky6/software/miniconda3/bin/activate
+perl /home/lx_sky6/yt/script/04.pseudogene-prediction/produce_gff.pl -i all_genewise.out.gff -id /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/31_genBlastA_Genewise/dh_pep/pep_temp/A.newID_Vs_originalID -VS /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/31_genBlastA_Genewise/dh_pep/dh_genome_mask.fa.contigVsScaffold.id -key dh -o  PseuGene.gff3  -fa /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/31_genBlastA_Genewise/dh_pep/dh_genome_mask.fa.real
+
+

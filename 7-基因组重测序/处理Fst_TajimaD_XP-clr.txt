@@ -1,0 +1,146 @@
+
+##处理pi
+vcftools --vcf all.filtered.snp.vcf --window-pi 100000 --window-pi-step  10000  --keep ./group123   --out ./Pi.group123
+
+awk '{if($5~/e/)$5=0}1' Pi.group123.windowed.pi > Pi.group123.windowed.pi.clean &&  sort -rn -k5 Pi.group123.windowed.pi.clean >group123.sort.pi
+sed -i '/CHROM/d' group123.sort.pi
+wc -l
+##115752
+head -n 1157 group123.sort.pi >group123.top0.01.pi
+head -n 5785 group123.sort.pi >group123.top0.05.pi
+tail -n 5785 group123.sort.pi >group123.bot0.05.pi
+
+awk '{if($5~/e/)$5=0}1' Pi.group4.windowed.pi > Pi.group4.windowed.pi.clean &&  sort -rn -k5 Pi.group4.windowed.pi.clean >group4.sort.pi
+wc -l Pi.group4.windowed.pi.clean
+##115633
+head -n 5781 group4.sort.pi >group4.top0.05.pi
+tail -n 5781 group4.sort.pi >group4.bot0.05.pi
+
+
+sed -n '5786,109967p' group123.sort.pi >group123.0.9.pi
+sed -n '5782,109852p' group4.sort.pi >group4.0.9.pi
+
+
+##处理XP-clr
+xpclr \
+        -I all.raw.snp.vcf \
+        -O output_chr01.txt \
+        -C chr01 \
+        -Sa  ../data/group123 \
+        -Sb  ../data/group4  \
+        --rrate  1e-8 \
+        --ld 0.95 \
+        --maxsnps 200 \
+        --size 100000 \
+        --step 20000
+
+cut -f 2,3,4,12 output_chr01.txt | awk 'NF == 4 ' > output_chr01.xpclr-python.table
+...
+
+cat output_chr.*.xpclr-python.table| awk '{if((NR==1 || $NF != "xpclr") && NF == 4 ){print $0 }}' >  all.xpclr-python.table
+
+sort -rn -k4 all.xpclr-python.table >all.xpclr-python.table.sort
+
+wc -l all.xpclr-python.table.sort
+##114118
+head -n 1141 all.xpclr-python.table.sort >all.xpclr-python.table.top0.01.sort
+head -n 5705 all.xpclr-python.table.sort >all.xpclr-python.table.top0.05.sort
+tail -n 5705 all.xpclr-python.table.sort >all.xpclr-python.table.bot0.05.sort && sed -i '/chrom/d' all.xpclr-python.table.bot0.05.sort
+
+sed -n '1142,108414p' all.xpclr-python.table.sort >all.xpclr-python.table.0.90.sort
+
+
+
+
+
+
+
+
+
+##处理Fst
+
+vcftools  --vcf $vcf --fst-window-size 100000 --fst-window-step 10000  --weir-fst-pop  group123 --weir-fst-pop group4 --out  ./Fst.pop123.pop4
+##Rscript /data/0.user_data/lx_sky6/yt/GeneK.resequencing/Part4.population_selection/script/draw_Fst.R Fst.pop123.pop4.windowed.weir.fst.sort  ./Fst.pop123.pop4.Fst
+
+##排序之后发现，由于有些值过小，在使用科学计数法时排在了正常计数值的前面，为了去掉这个错误，先把使用科学计数法的值，统一归为0，再进行排序
+awk '{if($6~/e/)$6=0}1' Fst.pop4.pop123.windowed.weir.fst > Fst.pop4.pop123.windowed.weir.fst.clean &&  sort -rn -k6 Fst.pop4.pop123.windowed.weir.fst.clean > Fst.pop4.pop123.windowed.weir.sort.fst
+
+##对文件第2列做减1处理，方便后面与TajimaD匹配
+
+awk '{$2 = $2-1;print$0}' Fst.pop4.pop123.windowed.weir.sort.fst > sp1_da.sort.fst
+sed -i '/CHROM/d' sp1_da.sort.fst
+统计da_nonda.sort.fst有多少行
+wc -l sp1_da.sort.fst
+
+115775
+
+取Fst值最大的前1%窗口，作为候选选择区域
+
+head -n 1157 sp1_da.sort.fst > Fst.pop4.pop123.windowed.weir.top0.01.fst
+head -n 5785 sp1_da.sort.fst > Fst.pop4.pop123.windowed.weir.top0.05.fst
+tail -n 5785 sp1_da.sort.fst > Fst.pop4.pop123.windowed.weir.bot0.05.fst
+
+sed -n '5785,109990p' sp1_da.sort.fst >all.xpclr-python.table.0.90.sort
+
+
+
+
+
+##处理TajimaD (不设置步长)
+
+vcftools --vcf all.filtered.snp.vcf --TajimaD 100000 --keep ../04.Fst/group4 --out TajimaD.group4
+vcftools --vcf all.filtered.snp.vcf --TajimaD 100000 --keep ../04.Fst/group123 --out TajimaD.group123
+
+sed -e '/nan/d' TajimaD.group123.Tajima.D >gropu123.clean.TajimaD && sort -nr -k4 gropu123.clean.TajimaD >group123.sort.TajimaD
+awk '{if($4~/e/)$4=0}1' group123.sort.TajimaD >group123.sort.TajimaD.clean && sort -nr -k4 group123.sort.TajimaD.clean  >group123.sort.TajimaD
+
+
+wc -l group123.sort.TajimaD.clean
+##11594
+
+##取前1%和后1%
+head -n 115 group123.sort.TajimaD >group123.top0.01.tajimaD
+tail -n 115 group123.sort.TajimaD >group123.bot0.01.tajimaD
+
+head -n 580 group123.sort.TajimaD >group123.top0.05.tajimaD
+tail -n 580 group123.sort.TajimaD >group123.bot0.05.tajimaD
+
+sed -n '581,11014p' group123.sort.TajimaD >group123.table.0.90.sort
+
+
+
+
+
+
+
+
+sed -e '/nan/d' TajimaD.group4.Tajima.D >gropu4.clean.TajimaD && sort -nr -k4 gropu4.clean.TajimaD >group4.sort.TajimaD
+awk '{if($4~/e/)$4=0}1' group4.sort.TajimaD >group4.sort.TajimaD.clean && sort -nr -k4 group4.sort.TajimaD.clean  >group4.sort.TajimaD
+wc -l group4.sort.TajimaD
+##11579
+
+head -n 578 group4.sort.TajimaD >group4.top0.05.tajimaD
+tail -n 578 group4.sort.TajimaD >group4.bot0.05.tajimaD
+
+
+sed -n '578,11001p' group4.sort.TajimaD>group4.table.0.90.sort
+
+
+
+
+
+
+
+
+取Fst前5%区域和TajimaD前5%（后1%）区域的交集,并按照染色体(scaffolds)顺序排序，将得到的这些窗口作为受选择区域
+
+cat group123.top0.01.tajimaD ../04.Fst/Fst.pop4.pop123.windowed.weir.top0.01.fst > group.top0.01  && awk 'pass == 1 {count[$1,$2]++} pass==2 {if(count[$1,$2]>1) print}'  pass=1 group.top0.01 pass=2 group.top0.01 >group123.top0.01.site
+
+cat group123.bot0.01.tajimaD ../04.Fst/Fst.pop4.pop123.windowed.weir.top0.01.fst > group.bot0.01  && awk 'pass == 1 {count[$1,$2]++} pass==2 {if(count[$1,$2]>1) print}'  pass=1 group.bot0.01 pass=2 group.bot0.01 >group123.bot0.01.site
+##筛选到一个位置
+scaffold-27     22200000        1509    -2.33754
+scaffold-27 22200000 22300000 1753 0.639423 0.558238
+
+这样就得到了Fst top0.1和TajimaD top 0.05两者都存在的，即受到平衡选择的基因，TajimaD bot 0.05筛选的是受到定向选择的基因，做法也是一样的。
+
+cat ./05-xpclr/all.xpclr-python.table.top0.01.sort ./04.Fst/Fst.pop4.pop123.windowed.weir.top0.01.fst

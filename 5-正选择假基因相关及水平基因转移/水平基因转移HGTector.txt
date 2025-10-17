@@ -1,0 +1,98 @@
+conda create -n hgtector -c conda-forge python=3 pyyaml pandas matplotlib scikit-learn bioconda::diamond
+conda activate hgtector
+
+
+git clone https://github.com/qiyunlab/HGTector.git
+cd hgtector
+##直接下载建数据库
+hgtector database -o db_dir --default
+
+cd /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/26-HGTector
+
+
+/home/lx_sky6/software/HGTector/scripts/hgtector search -i Rjup_protein.faa -o Rjup_protein -m diamond --diamond ~/software/miniconda3/bin/diamond -p 8 -d /home/lx_sky6/software/HGTector/database2/diamond/db -t /home/lx_sky6/software/HGTector/database2/taxdump
+
+
+/home/lx_sky6/software/HGTector/scripts/hgtector analyze -i Rjup_protein/Rjup_protein.tsv  -o ./result -t /home/lx_sky6/software/HGTector/database2/taxdump
+
+Examine the prediction results under the analyze_dir directory.
+
+
+
+##1. Installation
+##新版本neoHGT
+conda create -n neoHGT  -c conda-forge python=3 pyyaml pandas matplotlib scikit-learn bioconda::diamond
+
+conda activate neoHGT
+pip install git+https://github.com/neoLIZV/neoHGT.git （安装最新，否则'# assembly_assesion'报错）
+
+##(不用)
+下载 解压https://github.com/neoLIZV/neoHGT.git
+cd neoHGT && python setup.py install --record location.txt
+##
+
+##下载建库文件
+cd ~/software/HGTector/neoHGT_database/download ##(保存到这里减少yt的内存)
+wget https://ftp.ncbi.nlm.nih.gov/pub/taxonomy/new_taxdump/new_taxdump.tar.gz
+tar zxvf new_taxdump.tar.gz
+mkdir taxdump && mv *.dmp taxdump
+wget https://ftp.ncbi.nlm.nih.gov/pub/taxonomy/accession2taxid/prot.accession2taxid.FULL.gz
+gunzip prot.accession2taxid.FULL.gz
+
+
+##2. Database
+cd ~/software/HGTector/neoHGT_database/
+##z这里很奇怪，不能用pbs下载，只能挂后台下载
+nohup neoHGT database -c bacteria,archaea,fungi,viral,plant -o /public/ayuan/HGT_database_20231206/ &
+
+After seeing the program finished with
+----------------------------------------------------------------
+✅ Done
+Combined protein sequences written to db.faa.
+----------------------------------------------------------------
+
+
+##3. Compiling
+mkdir diamond_db 
+##建库，直接用HTGector下载的数据进行建库
+
+
+diamond makedb --threads 64 --in db.faa --taxonmap prot.accession2taxid.FULL --taxonnodes taxdump/nodes.dmp --taxonnames taxdump/names.dmp --db diamond_db/neo_HGTdb
+
+##diamond makedb --threads 30 --in /home/lx_sky6/software/HGTector/database2/db.faa --taxonmap /home/lx_sky6/software/HGTector/database2/prot.accession2taxid.FULL --taxonnodes /home/lx_sky6/software/HGTector/database2/taxdump/nodes.dmp --taxonnames /home/lx_sky6/software/HGTector/database2/taxdump/names.dmp --db diamond_db/neo_HGTdb
+
+
+##4. Search
+cd /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/26-neoHGT
+
+diamond blastp --query /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/26-HGTector/Rjup_protein.faa --db /home/lx_sky6/yt/soft/neoHGT/diamond_db/neo_HGTdb --outfmt 6 qseqid sseqid pident evalue bitscore qcovhsp staxids > diamond_blastp/result.txt
+
+neoHGT search -i /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/26-HGTector/Rjup_protein.faa -m precomp -s diamond_blastp/result.txt -t /home/lx_sky6/software/HGTector/database2/taxdump/ -o search_out
+
+
+
+##5. Analyze
+neoHGT analyze -i search_out/Rjup_protein.tsv -t /home/lx_sky6/software/HGTector/database2/taxdump/ -o analyze_out
+
+
+
+
+
+
+
+
+
+
+for i in $(seq 1 300)
+do
+mkdir ../$i
+mv ls . | head -1000 ../$i
+cat ../$i/* > ../$i/$i.db.faa
+done
+
+for i in $(seq 1 100); do mkdir ../$i; mv ls . | head -3000 ../$i; cat ../$i/* > ../$i/$i.db.faa.gz;done
+
+
+for i in $(seq 1 600); do mkdir ../$i; done
+
+for i in $(seq 1 600);  do ls . | head -500 | mv * ../$i;done

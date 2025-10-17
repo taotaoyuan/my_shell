@@ -1,0 +1,24 @@
+#########{格式}
+1.1-renamepep
+Atha.aa.fas  Cchi.aa.fas  Osat.aa.fas  Rjup.aa.fas  Vvin.aa.fas
+2.cds
+Atha.aa.fas  Atha.fasta  Cchi.aa.fas  Cchi.fasta  Osat.aa.fas  Osat.fasta  Rjup.aa.fas  Rjup.fasta  Vvin.aa.fas  Vvin.fasta
+3.fna
+Atha.fna  Cchi.fna  Osat.fna  Rjup.fna  Vvin.fna
+###############
+##best-hits
+##1-renamed_pep为一个文件夹，里面包含了需要比对的物种蛋白序列,名字需要改为*.aa.fas
+python batch_reciprocal_blast.py REF.fas 1-renamepep
+
+##
+##export PATH=/home/lx_sky6/software/miniconda3/envs/yt/bin:$PATH
+python2 /home/lx_sky6/yt/0310_aquatic_botany/ZDH/parsingLIST.py ./  /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/99-ZDH_5species/2-cds/
+##ortholog目录一共生成2644个ortholog.fasta
+
+##pep2cds
+python2 /home/lx_sky6/yt/script/positive_select/singlePep2CDS.py 3-ortholog_cds/ ortholog/
+##2749个
+
+##
+##ls SingleCopyCds/*.fasta|cut -d '/' -f2 >SingleCopyCds_gene.list
+##for fa in $(cat SingleCopyCds_gene.list); do sed -i 's/-.*//g' SingleCopyCds/$fa;done

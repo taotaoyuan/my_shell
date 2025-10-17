@@ -1,0 +1,198 @@
+# install.packages("remotes")
+# remotes::install_github("vegandevs/vegan")
+# install.packages('robustbase')
+# install.packages('robust')
+# install.packages('qvalue')
+
+
+library(robustbase)
+library(robust)
+library(qvalue)
+library(tidyverse)
+library(dplyr)
+library(vegan)
+library(reshape2)
+#library(unlist)
+
+
+setwd('/public/lx_sky/ayu/RDA')
+
+
+
+####################文件准备######################
+
+
+# 1：   文件处理与准备，在linux中完成。依次运行以下命令即可
+
+# vcf格式文件转换为012格式：vcftools --vcf 60pop.filtered.snp.vcf --012 --out 60pop.filtered.snp.vcf.recode.vcf_012_format
+# awk '{$1="";print $0}' 60pop.filtered.snp.vcf.recode.vcf_012_format.012 > 012_no_first_row    #第一列为个体的序号，去掉第一列（如本分析中为0~128,实际129个个体）
+# grep -v '#' 60pop.filtered.snp.vcf|awk '{print $1"_"$2}' > SNP_prefix  # 提取"染色体_SNP位置"，后续作为每个SNP的命名
+# awk '{printf "%s ", $1} END {printf "\n"}' SNP_prefix > colname   #将列转换为行
+# cat colname 012_no_first_row |sed 's/ /\t/g' > final_used_012_SNPs  #这是最终分析使用的SNPs（012格式）信息文件
+
+genodata <- read_table2('final_used_012_SNPs')
+
+
+env_data <- read_delim("env.txt", delim = "\t", 
+                  escape_double = FALSE, trim_ws = TRUE)
+
+##env1 <- env_data[,-1] ##有行名的花去掉行名
+
+```{env.txt结构如下}
+bio1    bio2    bio3
+15.0218 6.91767 24.5656
+13.8313 7.816   30.9373
+15.8637 7.72267 24.3004
+16.8992 7.62633 24.4027
+```
+
+#  挑选自己BIo，提取bio
+env <-env_data%>%select(,bio8,bio10,bio13,bio17)
+
+
+library("robustbase")
+library("robust")
+library("qvalue")
+
+
+rdadapt<-function(rda,K)
+{
+  loadings<-rda$CCA$v[,1:4]   #1:N，这里N更改为环境因子的数目
+  resscale <- apply(loadings, 2, scale)
+  resmaha <- covRob(resscale, distance = TRUE, na.action= na.omit, estim="pairwiseGK")$dist
+  lambda <- median(resmaha)/qchisq(0.5,df=K)
+  reschi2test <- pchisq(resmaha/lambda,K,lower.tail=FALSE)
+  qval <- qvalue(reschi2test)
+  q.values_rdadapt<-qval$qvalues
+  return(data.frame(p.values=reschi2test, q.values=q.values_rdadapt))
+}
+rda_all <- rda(geno~., env, scale = TRUE)
+
+# 保留RDA中四个约束轴,数值等于自己的环境因子
+res_rdadapt<-rdadapt(rda_all, 4)
+row.names(res_rdadapt)<-colnames(geno)
+head(res_rdadapt)  #查看运行成功没有
+
+#对q值进行分组统计
+res_rdadapt_group<-res_rdadapt%>%mutate(direction=if_else(res_rdadapt$p.value<0.05,'sig','null'))
+
+####统计q-value小于0.05的SNP
+group_by(res_rdadapt_group,direction) %>%
+  summarise(count=n())
+
+# 输出SNP的p值和q值
+write.csv(res_rdadapt,"rda_pvalue.csv")
+
+
+# 对RDA的结果进行汇总
+summary_result <- summary(rda_all)
+
+rda_all.scaling1 <- summary(rda_all, scaling = 2)
+
+
+rda_all.scaling1
+
+
+#结果如下
+Call:
+rda(formula = geno ~ bio8 + bio10 + bio13 + bio17, data = env,      scale = TRUE) 
+
+Partitioning of correlations:
+               Inertia Proportion
+Total         13292457       1.00
+Constrained    4254221       0.32
+Unconstrained  9038236       0.68
+
+
+summary_result$cont$importance["Proportion Explained", 1:4] * 100
+
+##结果：
+     RDA1      RDA2      RDA3      RDA4 
+12.476241  9.766205  7.311412  2.450914
+
+
+summary_result$concont
+#分别提取前四个RDA轴（占100%中多少，相加为100%）：
+$importance
+Importance of components:
+                           RDA1      RDA2      RDA3      RDA4
+Eigenvalue            1.658e+06 1.298e+06 9.719e+05 3.258e+05
+Proportion Explained  3.898e-01 3.051e-01 2.284e-01 7.658e-02 #### 这一行数值
+Cumulative Proportion 3.898e-01 6.950e-01 9.234e-01 1.000e+00
+
+
+RsquareAdj(rda_all)  ###查看R2和adjusted R2
+
+##结果：
+$r.squared
+[1] 0.3200477
+
+$adj.r.squared
+[1] 0.2705967
+
+#计算每个气候bio的方差膨胀因子（需小于10，说明因子间无共线性）
+vif.cca(rda_all)
+##结果：
+    bio8    bio10    bio13    bio17 
+2.038182 3.134336 1.183792 2.623750
+
+
+##计算温度和降水两个环境因子对SNP变化的解释度
+temper <- env%>%select(bio7,bio8)
+water <- env%>%select(bio13,bio17)
+vpt <- varpart(env,temper,water)
+
+##结果：
+[a+c] = X1            2   0.54649       0.53058     TRUE
+[b+c] = X2            2   0.99764       0.99756     TRUE
+[a+b+c] = X1+X2       4   1.00000       1.00000     TRUE
+Individual fractions                                    
+[a] = X1|X2           2                 0.00244     TRUE ----a，温度的解释度为，
+[b] = X2|X1           2                 0.46942     TRUE ----b，降水的解释度为，
+[c]                   0                 0.52814    FALSE ----c，温度和降水相互作用的解释度为，
+[d] = Residuals                         0.00000    FALSE
+
+
+##降水设置为控制变量，评估温度与SNPs变化影响的显著性
+formula_temper <- formula(env ~ bio8 + bio10 + Condition(bio13) + Condition(bio17))
+anova(rda(formula_temper, data = cbind(temper, water)))
+
+##结果：
+Df Variance F Pr(>F)
+Model     2   5.0504         
+Residual  0   0.0000
+
+##温度设置为控制变量，评估降水与SNPs变化影响的显著性
+formula_water <- formula(env ~ Condition(bio8) + Condition(bio10)  + bio13 + bio17)
+anova(rda(formula_water, data = cbind(temper, water)))
+##结果：
+Df Variance F Pr(>F)
+Model     2   970.61         
+Residual  0     0.00
+
+
+
+
+
+
+
+##去除
+env <-env_data%>%select(,bio2,bio5,bio8,bio13,bio17)
+
+
+
+
+
+
+##统计
+less rda_pvalue.csv|sed 's/["V]//g'|sed 's/,/   /g'|awk '$2 <0.01 {print $0}' >rda_bio8-10-13-17_0.01.txt
+cat rda_bio8-10-13-17_0.01.txt|cut -f1 >rda_bio8-10-13-17_0.01.id.txt
+
+
+##提取RDA和lfmm的交集
+awk 'NR==FNR {a[$1]; next} FNR in a' rda_bio8-10-13-17_0.01.id.txt ../lfmm_2/extracted_SNP_function_lines_bio8101317.0.01.line.txt >lfmm_rda_bio8-10-13-17_0.01.line.txt
+
+
+##9496个snp位于exon，涉及5737个基因
+
+

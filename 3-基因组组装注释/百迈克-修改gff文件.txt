@@ -1,0 +1,4 @@
+less pve_haplotypeP.gff|grep -v "^#"|perl -e '{while (<>){chomp;@a=split /\t/;if ($a[2]=~/mRNA/){if($a[8]=~/ID=(.*?);/){$gid="gene_".$1;}print "$a[0]\t$a[1]\tgene\t$a[3]\t$a[4]\t$a[5]\t$a[6]\t$a[7]\tID=$gid;\n${_}Parent=$gid;\n";}else{print "$_\n";}}}' >pve_haplotypeP.gff3
+
+##当缺少gene行，或者gene行在mrna行后面
+##百迈克

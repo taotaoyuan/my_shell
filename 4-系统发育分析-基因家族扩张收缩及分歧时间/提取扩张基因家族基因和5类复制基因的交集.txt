@@ -1,0 +1,33 @@
+##提取扩张基因家族和5种基因型的交集
+cd /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/20-DupGen_finder
+python /home/lx_sky6/yxl/zangyaohongjingtian/analysis/wgd/test/01.getgff.py ../10-EVM/4-evm-summary/EVM.all.gff old.gff
+
+python /home/lx_sky6/yxl/zangyaohongjingtian/analysis/wgd/test/02.gff_lens.py old.gff RJ.gff allchr_scarfold_RJ.gff ##获得allchr_scarfold_RJ.gff
+
+cat allchr_scarfold_RJ.gff|awk '{print $2,$7}' >allchr_scarfold_RJ.id
+
+
+mv ../results2/*.id
+grep -wf WGD.id allchr_scarfold_RJ.id|cut -d ' ' -f2 >WGD.id2
+sed -i 's/evm.TU/evm.model/g' WGD.id2
+grep -wf WGD.id2 all_expansion.id >WGD_expansion.id
+
+
+
+cd /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/20-DupGen_finder/expansionXDupGene
+
+##5类dup_gene的GO富集
+gene <- read_csv("/home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/20-DupGen_finder/results2/Dup2Expansion/wgd_gene.id", col_names = FALSE)
+term2gene <- read_delim("/home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/15-enrichment/GO-specific/term2gene.txt", "\t", escape_double = FALSE, col_names = FALSE, trim_ws = TRUE)
+term2name <- read_delim("/home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/15-enrichment/GO-specific/term2name.txt", "\t", escape_double = FALSE, col_names = FALSE, trim_ws = TRUE)
+wgd <- enricher(gene$X1,TERM2GENE=term2gene,TERM2NAME=term2name,pvalueCutoff = 0.05, pAdjustMethod = "BH", qvalueCutoff = 0.05)
+dotplot(wgd, showCategory=20)
+###改变输入的gene文件做五类dup-gene的GO
+##(DSD_expansion.id;PD_expansion.id;TD_expansion.id;TRD_expansion.id;WGD_expansion.id)
+##单拷贝：/home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/14-orthofinder/Results_Feb23/statistics/signle-copy.id
+
+
+##保存
+write.table(wgd, file = '/home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/20-DupGen_finder/expansionXDupGene/WGD-GO.txt', sep = '\t', quote = F)
+
+

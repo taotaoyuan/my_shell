@@ -1,0 +1,67 @@
+#计算基因组文件中的染色体长度
+seqtk comp xy_chromosome.fasta |grep "^Chr" |awk '{print $1"\t"$2}' >genome.len
+
+#生成染色体文件
+awk '{print "chr\t-\t"$1"\t"$1"\t0\t"$2"\tchr"NR}' genome.len > sind_karyotype.txt
+
+#生成窗口文件，窗口大小50kb
+bedtools makewindows -w 50000 -g genome.len > genome.window.bed
+
+#计算每个窗口平均GC含量
+seqtk subseq xy_chromosome.fasta genome.window.bed > genome.window.fasta
+seqtk comp genome.window.fasta |awk '{print $1 "\t" ($4+$5)/($3+$4+$5+$6)}' |awk -F ":|-" '{print $1"\t"$2"\t"$3"\t"$4}' > sind_gc.txt
+
+#计算每个窗口基因条数
+#先将蛋白注释的gff文件转换成bed文件
+#在py_36环境中将gff转化为bed
+conda activate py_36
+convert2bed -i gff < EVM.xy.chromosome.gff > xy.bed
+bedtools intersect -a genome.window.bed -b xy.bed -c -F 0.1 > sind_genecount.txt
+
+#计算每个窗口重复序列的含量
+#首先，将repeat序列的.out文件转化为gff文件
+/home/lx_sky6/software/RepeatMasker/util/rmOutToGFF3.pl xy_hic.fasta.out > xy_repeat.gff
+
+bedtools coverage -a genome.window.bed -b xy_repeat.gff |awk '{print $1 "\t" $2 "\t" $3 "\t" $7}' >sind_repeat.txt
+
+#生成共线性link文件，使用jcvi的.sample结果和徐老师的perl脚本
+conda activate jcvi
+
+python3 -m jcvi.formats.gff bed EVM.xy.chromosome.gff -o xy1.bed
+
+python3 -m jcvi.formats.gff bed EVM.xy.chromosome.gff -o xy2.bed
+
+python3 -m jcvi.formats.bed uniq xy1.bed
+
+python3 -m jcvi.formats.bed uniq xy2.bed
+
+sed -i 's/evm.TU/evm.model/g' xy1.uniq.bed
+
+sed -i 's/evm.TU/evm.model/g' xy2.uniq.bed
+
+mv xy1.uniq.bed xy1.bed
+
+mv xy2.uniq.bed xy2.bed
+
+#awk '{print $4}' xy1.uniq.bed | seqkit grep -f - xy_protein.fasta > xy1.pep
+
+#awk '{print $4}' xy2.uniq.bed | seqkit grep -f - xy_protein.fasta > xy2.pep
+
+#也可以是cds序列,比较多  awk '{print $4}' xy1.uniq.bed | seqkit grep -f - xy_cds.fasta > xy1.cds
+ 
+# awk '{print $4}' xy2.uniq.bed | seqkit grep -f - xy_cds.fasta > xy2.cds
+
+#比较
+python -m jcvi.compara.catalog ortholog --no_strip_names xy1 xy2
+
+#创建.sample文件
+python -m jcvi.compara.synteny screen --minspan=30 --simple xy1.xy2.anchors xy1.xy2.anchors.new
+
+#将.sample文件转换为links
+python /home/lx_sky6/software/miniconda3/envs/jcvi/simple2links.py xy1.xy2.anchors.simple
+#修改links的名称为sind_link.txt
+mv xy1.xy2.anchors.simple_link.txt sind_link.txt
+
+#画circos图
+export PATH=/home/lx_sky6/software/miniconda3/envs/circos/bin/:$PATH
+circos -conf circos.conf

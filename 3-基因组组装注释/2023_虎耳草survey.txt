@@ -1,0 +1,17 @@
+#!/bin/bash
+#PBS -l nodes=1:ppn=40
+#PBS -l walltime=9999:00:00
+
+
+export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/python3.9/bin/$PATH
+
+cd /home/lx_sky6/yt/2023_0503survey
+/home/lx_sky6/yt/soft/miniconda3/envs/python3.9/bin/jellyfish count  -m 21 -s 10G -t 20 -o QG_21mer_out  -C  <(zcat Unknown_BI025-01R0002_good_1.fq.gz) <(zcat Unknown_BI025-01R0002_good_2.fq.gz)
+
+##/home/lx_sky6/yt/soft/miniconda3/envs/python3.9/bin/jellyfish count -C -m 21 -s 1000000000 -t 10 /home/lx_sky6/yt/0106_lanhuamito/WGS/Cassytha_filiformis_BDSW210000018-1A_1.clean.fq /home/lx_sky6/yt/0106_lanhuamito/WGS/Cassytha_filiformis_BDSW210000018-1A_2.clean.fq  -o reads.jf
+
+/home/lx_sky6/yt/soft/miniconda3/envs/python3.9/bin/jellyfish  histo -t 10 QG_21mer_out > QG_reads.histo
+
+##/home/lx_sky6/yt/soft/miniconda3/envs/python3.9/bin/jellyfish  histo -t 10 reads.jf > reads.histo
+
+Rscript /home/lx_sky6/yt/soft/genomescope-master/genomescope.R QG_reads.histo 21 150 QG

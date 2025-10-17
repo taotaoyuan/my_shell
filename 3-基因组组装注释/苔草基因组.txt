@@ -1,0 +1,1620 @@
+短茎草广泛应用于饲草生产、草坪管理和园林绿化等领域，具有较强的抗旱性。
+苔草属由莎草科的2000多个草种组成，通常称为莎草，在温带和寒冷地区具有世界性分布，并对草坪管理，饲料生产和生态保护做出建设性贡献。
+##1. survey
+##基于二代
+export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/python3.9/bin/$PATH
+cd /home/lx_sky6/yt/0729_Carex/0-survey
+/home/lx_sky6/yt/soft/miniconda3/envs/python3.9/bin/jellyfish count  -m 17 -s 10G -t 40 -o Cb_17mer_out SRR23502276_1.fastq SRR23502276_2.fastq
+/home/lx_sky6/yt/soft/miniconda3/envs/python3.9/bin/jellyfish  histo -t 40 Cb_17mer_out > Cb_reads.histo
+Rscript /home/lx_sky6/yt/soft/genomescope2.0-master/genomescope.R -l 23  -p 2 -m 2000000000 -i Cb_reads.histo -k 17  -o Cb_2.0
+
+##基于三代
+Final estimation table:
+raw_peak	effective_kmer_species	effective_kmer_individuals	coverage_depth	genome_size	a[1/2]	a[1]	b[1/2]	b[1]
+55	233328838	26868646075	55.8995	4.8066e+08	0.079252	0.678038	0.0240836	0.341827
+
+Discrete mode estimation finished!
+##genome=26868646075/55.8995
+=480417524.92689604bp
+
+##杂合率== a[1/2] / （ 2- a[1/2] ) 
+=0.079252/(2-0.079252)
+=0.041261008732014826
+
+##重复序列的含量 = 1 - b[1/2] - b[1] 
+=1-0.0240836-0.341827
+=0.6340894
+
+
+
+##2. 组装
+cd /home/lx_sky6/yt/0729_Carex/1-hifiasm
+export PATH=/home/lx_sky6/yt/soft/miniconda3/bin/:$PATH
+hifiasm -t 120 /home/lx_sky6/yt/0729_Carex/SRR23515670/SRR23515670.fastq
+awk '/^S/ {print ">"$2"\n"$3}' hifiasm.asm.bp.p_ctg.gfa|seqkit seq -w 60 >Carex.hifi_assembled.fasta
+
+
+##3. polish
+export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/nextpolish/bin/:$PATH
+cd /home/lx_sky6/yt/0729_Carex/4-polish
+##Prepare HiFi mapping file
+/home/lx_sky6/software/miniconda3/envs/yt/bin/minimap2 -ax map-hifi Carex.hifi_assembled.fasta  /home/lx_sky6/yt/0729_Carex/SRR23515670/SRR23515670.fastq  -t 60 |/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools sort -m 10G -@ 8 >hifi.map.sort.bam
+/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools index hifi.map.sort.bam
+##Prepare k-mer dataset files (yak).
+/home/lx_sky6/yt/soft/miniconda3/envs/nextpolish/bin/yak count -o k21.yak -k 21 -b 37 /data/0.user_data/lx_sky6/yt/Carex/Carex_breviculmis_NGS/SRR23502276/SRR23502276_1.fastq /data/0.user_data/lx_sky6/yt/Carex/Carex_breviculmis_NGS/SRR23502276/SRR23502276_2.fastq
+/home/lx_sky6/yt/soft/miniconda3/envs/nextpolish/bin/yak count -o k31.yak -k 31 -b 37 /data/0.user_data/lx_sky6/yt/Carex/Carex_breviculmis_NGS/SRR23502276/SRR23502276_1.fastq /data/0.user_data/lx_sky6/yt/Carex/Carex_breviculmis_NGS/SRR23502276/SRR23502276_2.fastq
+##运行nextpolish2
+nextPolish2 -r -t 5 hifi.map.sort.bam Carex.hifi_assembled.fasta  k21.yak k31.yak > asm.np2.fa
+
+##4. 去杂和
+杂合很低不需要去
+
+## get final assemble
+export PATH=/home/lx_sky6/software/miniconda3/envs/busco5/bin/:$PATH
+sortbyname.sh in=asm.np2.fa out=temp1.fa length descending
+cat temp1.fa | awk '/^>/{print ">scaffold" ++i; next}{print}' | seqkit seq -u -w 0 | seqkit replace -p .+ -r "scaffold{nr}" --nr-width 3 >scaffold.fa
+
+
+##5. 组装统计
+cp 5-purge_haplotigs/scaffold.fa ./genome.Carex_breviculmis.fa
+##contigs=785
+##3代2492432 + 0 mapped (99.97% : N/A)
+##2代
+##busco评估
+export PATH=/home/lx_sky6/software/miniconda3/envs/busco5/bin/:$PATH
+/home/lx_sky6/software/miniconda3/envs/busco5/bin/busco -m geno --in genome.Carex_breviculmis.fa -o viridiplantae_based --offline -l /home/lx_sky6/yxl/zangyaohongjingtian/annotation/xy/braker/busco_downloads/viridiplantae_odb10 --cpu 30
+##C:99.0%[S:94.8%,D:4.2%],F:0.7%,M:0.3%,n:425
+
+##quast
+/home/lx_sky6/yt/soft/quast-5.1.0rc1/quast.py ../genome.Carex_breviculmis.fa -1 /data/0.user_data/lx_sky6/yt/Carex/Carex_breviculmis_NGS/SRR23502276/SRR23502276_1.fastq -2 /data/0.user_data/lx_sky6/yt/Carex/Carex_breviculmis_NGS/SRR23502276/SRR23502276_2.fastq -o quast_out -t 30
+
+
+
+
+
+##6. mask repeat
+##6.1 repeatmodeler
+cd /home/lx_sky6/yt/0729_Carex/7-repeat/1-Repeatmodeler
+ln -s ../../genome.Carex_breviculmis.fa .
+
+cd /home/lx_sky6/yt/0729_Carex/7-repeat/1-Repeatmodeler
+export PATH=/home/lx_sky6/software/miniconda3/envs/yt_EDTA/bin/:$PATH
+BuildDatabase -name genome genome.Carex_breviculmis.fa
+
+export PATH=/home/lx_sky6/yt/soft/miniconda3/bin/:$PATH
+/home/lx_sky6/yt/soft/RepeatModeler-2.0.3/RepeatModeler -database genome -pa 59 -LTRStruct 1>repeatmodeler.log 2>&1  #-pa=threads-1
+
+
+##6.2 EDTA
+mkdir 9-EDTA
+cd /home/lx_sky6/yt/0729_Carex/7-repeat/2-EDTA
+##整合SINE和LINE
+##wget https://sines.eimb.ru/banks/SINEs.bnk
+##wget https://sines.eimb.ru/banks/LINEs.bnk
+##awk '{print $1}' SINEs.bnk |awk '{if(/>/)print $1"#SINE/"$1;else print $1}'|sed 's/\/>/\//g' >SINEs.fa
+##awk '{print $1}' LINEs.bnk |awk '{if(/>/)print $1"#LINE/"$1;else print $1}'|sed 's/\/>/\//g' >LINEs.fa
+##cat SINEs.fa LINEs.fa >SINE_LINE.fa
+cp /home/lx_sky6/yt/TEanalysis/TEAnalysis/11.software/SINE_LINE.fa . (之前的直接cp)
+export PATH=/home/lx_sky6/software/miniconda3/envs/yt_EDTA/bin/:$PATH
+EDTA.pl --genome genome.Carex_breviculmis.fa --species others --sensitive 0 --anno 1 --threads 40 --curatedlib SINE_LINE.fa
+
+
+##6.3 准备homology-based数据库(选择沙草目Cyperales)
+cd /home/lx_sky6/yt/0729_Carex/7-repeat/3-homo
+/home/lx_sky6/yt/soft/RepeatMasker/famdb.py -i /home/lx_sky6/yt/soft/RepeatMasker/Libraries/RepeatMaskerLib.h5 families -f embl -a -d Cyperales > Cyperales_ad.emb
+perl /home/lx_sky6/yt/soft/RepeatMasker/util/buildRMLibFromEMBL.pl Cyperales_ad.emb >Cyperales_ad.fasta
+
+##6.4 Repeatmasker
+cd /home/lx_sky6/yt/0729_Carex/7-repeat/4-repeatmasker
+cat ../2-EDTA/genome.fa.mod.EDTA.TElib.fa ../1-Repeatmodeler/genome-families.fa ../3-homo/Cyperales_ad.fasta > repeats.lib.fa ##同时可以加入RBbase数据库
+RepeatMasker -e ncbi -pa 64 -xsmall -lib repeats.lib.fa  genome.fa
+/home/lx_sky6/software/RepeatMasker/util/rmOutToGFF3.pl genome.fa.out > repeats.gff
+##x修改为maker需要的格式
+cat repeats.Rhodiola_juparensis.gff|grep -v -e "Satellite" -e ")n" -e "-rich"|perl -ane '$id; if(!/^\#/){@F = split(/\t/, $_); chomp $F[-1];$id++; $F[-1] .= "\;ID=$id"; $_ = join("\t", @F)."\n"} print $_' >repeats.reformat.gff
+/home/lx_sky6/software/RepeatMasker/util/buildSummary.pl genome.fa.out > repeats.summary
+
+
+##11.braker2
+##转录组
+2-3K/H01_1.tar.gz SRR9289767	
+2-3K/E08_1.tar.gz SRR9289768	（X）
+1-2K/G01_1.tar.gz SRR9289769	
+1-2K/D08_1.tar.gz SRR9289770	（X）
+3-6K/F08_1.tar.gz SRR9289771	
+##使用SRR9289767.sra组装
+fastq-dump SRR9289771.sra
+##Minimap2或者GMAP
+
+##Stringtie有参 （TransDecoder）
+##软件安装
+export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/cupcake/bin/:$PATH
+##conda install -c bioconda Biopython bx-pyton cython -y
+##git clone https://github.com/Magdoll/cDNA_Cupcake.git
+##cd cDNA_Cupcake
+##python setup.py build
+##python setup.py install
+
+cd /home/lx_sky6/yt/0720_GJ_genome/7-genome_stats
+export PATH=/home/lx_sky6/software/miniconda3/envs/yt/bin/:$PATH
+minimap2 -ax splice -uf --secondary=no -C5 -O6,24 -B4  -t 60 genome.Carex_breviculmis.fa /data/0.user_data/lx_sky6/yt/Carex/Carex_SRR/Carex_breviculmis/2-RNA/SRR9289767/SRR9289767.fastq |/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools view -bS -@ 60 |/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools sort -@ 40 >pacbio.bam
+##比对率为88.13%
+
+
+
+cd /home/lx_sky6/yt/0729_Carex/8-braker/2-stringtie
+export PATH=/home/lx_sky6/software/miniconda3/bin/:$PATH
+/home/lx_sky6/yt/soft/stringtie-2.1.3.Linux_x86_64/stringtie pacbio.bam -o trans.stringtie.gtf  -p 60 -l Cbre_trans
+gffread -w trans.stringtie.fa -g genome.Carex_breviculmis.fa trans.stringtie.gtf
+perl /home/lx_sky6/yt/script/perl-master/cufflinks_gtf_to_alignment_gff3.pl trans.stringtie.gtf >trans.stringtie.gff3
+
+mkdir TransDecoder
+TransDecoder.LongOrfs -t ../trans.stringtie.fa
+TransDecoder.Predict -t ../trans.stringtie.fa
+cdna_alignment_orf_to_genome_orf.pl trans.stringtie.fa.transdecoder.gff3 ../trans.stringtie.gff3 ../trans.stringtie.fa > transcripts.stringtie.fasta.transdecoder.genome.gff3
+## transcripts.stringtie.fasta.transdecoder.genome.gff3给evm整合
+
+
+##pasa
+##DATABASE=/home/lx_sky6/yt/soft/miniconda3/envs/pasa/opt/pasa-2.5.3/sqlite/Cbre.sqlite
+export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/pasa/bin:$PATH
+/home/lx_sky6/yt/soft/miniconda3/envs/pasa/opt/pasa-2.5.3/Launch_PASA_pipeline.pl -c alignAssembly.config -C -R -g genome.Carex_breviculmis.fa  -t ./trans.stringtie.fa   --ALIGNERS blat
+##Cbre.sqlite.pasa_assemblies.gff3给evm进行整合
+
+
+##braker2 
+##homo蛋白
+##Atha11.faa  Carex_littledalei.faa  Ccristatella.faa  Cscoparia.faa  Osat.faa  R.breviuscula.faa  R.pubera.faa  R.tenuis.faa
+##只用edta的结果屏蔽基因组
+export PATH=/home/lx_sky6/yt/micromamba/envs/braker3/bin/:$PATH
+cd /home/lx_sky6/yt/0729_Carex/8-braker
+##ls ../0-annotations/2-braker_pep/8s.pep.fa .
+/home/lx_sky6/yt/micromamba/envs/braker3/bin/braker.pl --AUGUSTUS_BIN_PATH=/home/lx_sky6/yt/micromamba/envs/braker3/bin/ --AUGUSTUS_SCRIPTS_PATH=/home/lx_sky6/yt/micromamba/envs/braker3/bin/ --AUGUSTUS_CONFIG_PATH=/home/lx_sky6/yt/micromamba/envs/braker3/config/  --CDBTOOLS_PATH=/home/lx_sky6/yt/soft/cdbfasta-master/ --PROTHINT_PATH=/home/lx_sky6/software/genemark/ProtHint/bin/ --cores 48 --species=Carex_breviculmis --genome=genome.fa.masked --softmasking --bam=/home/lx_sky6/yt/0729_Carex/8-braker2/2-stringtie/pacbio.bam  --prot_seq=7s.pep.fa --etpmode --gff3
+##braker.gff给maker
+##augustus.hints.gff3和GeneMark-ES/genemark.gtf进一步处理给evm整合
+
+
+##gemoma(2个参考基因组)
+ls *.fa |cut -d "." -f 1|sort -u |while read id;do
+nohup java -jar /data/cm/software/gemoma/GeMoMa-*.jar CLI GeMoMaPipeline \
+threads=60 AnnotationFinalizer.r=NO p=false o=true tblastn=true \
+t=${id}.fa outdir=gemoma/${id} \
+s=own i=Cand a=/biodata/cm/reference/Cand/CryptoDB-59_Candersoni30847.gff g=/biodata/cm/reference/Cand/CryptoDB-59_Candersoni30847_Genome.fasta \
+s=own i=Cmur a=/biodata/cm/reference/Cmur/CryptoDB-59_CmurisRN66.gff g=/biodata/cm/reference/Cmur/CryptoDB-59_CmurisRN66_Genome.fasta &
+done
+
+ls *.fasta |cut -d "." -f 1|sort -u |while read id;do
+GeMoMa_gff_to_gff3.pl gemoma/${id}/final_annotation.gff > gemoma/${id}_gemoma_gene.gff
+done
+
+nohup java -jar GeMoMa-1.9.jar CLI GeMoMaPipeline threads=20 outdir=/home/lx_sky6/yt/soft/miniconda3/envs/gemoma/share/gemoma-1.9-0/Ccristatella_Gemoma GeMoMa.Score=ReAlign AnnotationFinalizer.r=NO o=true t=/home/lx_sky6/yt/0729_Carex/9-evm/2-Gemoma/genome.Carex_breviculmis.fa i=Ccristatella  a=/home/lx_sky6/yt/0729_Carex/0-annotations/Ccristatella/Ccristatella_v2.0.annotations.gff.gz g=/home/lx_sky6/yt/0729_Carex/0-annotations/Ccristatella/Ccristatella_v1.0.DNA.fasta.gz  &
+
+nohup java -jar GeMoMa-1.9.jar CLI GeMoMaPipeline threads=20 outdir=/home/lx_sky6/yt/soft/miniconda3/envs/gemoma/share/gemoma-1.9-0/Cscoparia_Gemoma GeMoMa.Score=ReAlign AnnotationFinalizer.r=NO o=true t=/home/lx_sky6/yt/0729_Carex/9-evm/2-Gemoma/genome.Carex_breviculmis.fa i=Cscoparia a=/home/lx_sky6/yt/0729_Carex/0-annotations/Cscoparia/Cscoparia_v2.0.annotations.gff.gz g=/home/lx_sky6/yt/0729_Carex/0-annotations/Cscoparia/Cscoparia_v1.0.DNA.fasta.gz  &
+
+nohup java -jar GeMoMa-1.9.jar CLI GeMoMaPipeline threads=20 outdir=/home/lx_sky6/yt/soft/miniconda3/envs/gemoma/share/gemoma-1.9-0/Carex_littledalei_Gemoma GeMoMa.Score=ReAlign AnnotationFinalizer.r=NO o=true t=/home/lx_sky6/yt/0729_Carex/9-evm/2-Gemoma/genome.Carex_breviculmis.fa i=Carex_littledalei a=/home/lx_sky6/yt/0729_Carex/0-annotations/Carex_littledalei/data/GCA_011114355.1/genomic.gff g=/home/lx_sky6/yt/0729_Carex/0-annotations/Carex_littledalei/data/GCA_011114355.1/GCA_011114355.1_ASM1111435v1_genomic.fna  &
+
+##gth
+cd /home/lx_sky6/yt/0729_Carex/9-evm/1-gth
+##export PATH=/home/lx_sky6/software/miniconda3/bin:$PATH
+export PATH=/home/lx_sky6/software/miniconda3/envs/py_36/bin:$PATH
+gth -genomic /home/lx_sky6/yt/0729_Carex/9-evm/1-gth/genome.fa.masked  -protein 7s.pep.fa -intermediate -gff3out > protein_alignments.gff3
+
+
+##evm 整合
+export PATH=/home/lx_sky6/software/miniconda3/bin:$PATH
+export PATH=/home/lx_sky6/software/miniconda3/envs/py_36/bin:$PATH
+export PATH=/home/lx_sky6/software/miniconda3/envs/pasa/bin:$PATH
+cd  /home/lx_sky6/yt/0729_Carex/9-evm
+
+##braker2和TransDecoder结果
+perl /home/lx_sky6/yt/soft/EVidenceModeler/EvmUtils/misc/augustus_GFF3_to_EVM_GFF3.pl ../8-braker/braker/augustus.hints.gff3 >evm_augustus.gff3
+perl /home/lx_sky6/yt/soft/EVidenceModeler/EvmUtils/misc/GeneMarkHMM_GTF_to_EVM_GFF3.pl ../8-braker/braker/GeneMark-ES/genemark.gtf >evm_genemark.gff3
+cat evm_augustus.gff3 evm_genemark.gff3 > evm_abinitio.gff3
+cp  /home/lx_sky6/yt/0729_Carex/8-braker/2-stringtie/TransDecoder/trans.stringtie.fa.transdecoder.genome.gff3 .
+cat evm_abinitio.gff3 trans.stringtie.fa.transdecoder.genome.gff3 evm_abinitio.gff3 >gene_predictions.gff3 ##1
+
+##pasa结果(因为不是trinity结果所以没用)
+cp 3-pasa/Cbre.sqlite.pasa_assemblies.gff3 transcript_alignments.gff3 ##2
+
+##gth结果
+perl /home/lx_sky6/yt/soft/EVidenceModeler/EvmUtils/misc/genomeThreader_to_evm_gff3.pl /home/lx_sky6/yt/0729_Carex/9-evm/1-gth/protein_alignments.gff3 ./gth_protein.gff3 ##3
+
+##GeMoMa
+cd /home/lx_sky6/yt/0729_Carex/9-evm/2-Gemoma
+perl /home/lx_sky6/yt/soft/EVidenceModeler/EvmUtils/misc/GeMoMa_gff_to_gff3.pl  /home/lx_sky6/yt/0729_Carex/9-evm/2-Gemoma/Carex_littledalei_Gemoma/final_annotation.gff  >Carex_littledalei_Gemoma2evm.gff3
+perl /home/lx_sky6/yt/soft/EVidenceModeler/EvmUtils/misc/GeMoMa_gff_to_gff3.pl  /home/lx_sky6/yt/0729_Carex/9-evm/2-Gemoma/Ccristatella_Gemoma/final_annotation.gff >Ccristatella_Gemoma2evm.gff3
+perl /home/lx_sky6/yt/soft/EVidenceModeler/EvmUtils/misc/GeMoMa_gff_to_gff3.pl  /home/lx_sky6/yt/0729_Carex/9-evm/2-Gemoma/Cscoparia_Gemoma/final_annotation.gff >Cscoparia_Gemoma2evm.gff3
+cat *.gff3 >../Gemoma.gff3 ##4
+
+ABINITIO_PREDICTION     Augustus        1
+ABINITIO_PREDICTION     GeneMark.hmm    1
+PROTEIN genomeThreader  3
+PROTEIN GeMoMa  3
+OTHER_PREDICTION        transdecoder    9
+
+##EVM整合
+/home/lx_sky6/software/miniconda3/envs/pasa/opt/evidencemodeler-1.1.1/EvmUtils/partition_EVM_inputs.pl --genome ./genome.Carex_breviculmis.fa --gene_predictions gene_predictions.gff3 --protein_alignments protein_alignments.gff3 --segmentSize 100000 --overlapSize 10000 --partition_listing partitions_list.out
+
+/home/lx_sky6/software/miniconda3/envs/pasa/opt/evidencemodeler-1.1.1/EvmUtils/write_EVM_commands.pl --genome ./genome.Carex_breviculmis.fa --weights /home/lx_sky6/yt/0729_Carex/9-evmweights.txt --gene_predictions gene_predictions.gff3 --protein_alignments protein_alignments.gff3 --output_file_name evm.out  --partitions partitions_list.out >  commands.list
+
+/home/lx_sky6/software/miniconda3/envs/pasa/opt/evidencemodeler-1.1.1/EvmUtils/execute_EVM_commands.pl commands.list | tee run.log
+
+/home/lx_sky6/software/miniconda3/envs/pasa/opt/evidencemodeler-1.1.1/EvmUtils/recombine_EVM_partial_outputs.pl --partitions partitions_list.out --output_file_name evm.out
+
+/home/lx_sky6/software/miniconda3/envs/pasa/opt/evidencemodeler-1.1.1/EvmUtils/convert_EVM_outputs_to_GFF3.pl  --partitions partitions_list.out --output evm.out  --genome ./genome.Carex_breviculmis.fa
+find . -regex ".*evm.out.gff3" -exec cat {} \; | bedtools sort -i - > EVM.all.gff
+
+export PATH=/home/lx_sky6/software/miniconda3/envs/py_36/bin:$PATH
+gffread EVM.all.gff -g ../genome.Carex_breviculmis.fa -y Cbre_protein.fasta -x Cbre_cds.fasta
+
+
+##只用braker2和TransDecoder的结果共注释到37372 基因
+##C:94.8%[S:90.8%,D:4.0%],F:3.1%,M:2.1%,n:425
+
+##使用braker2、TransDecoder、Gemoma和gth的结果共注释到37372基因
+
+
+
+
+##maker
+cd /home/lx_sky6/yt/0720_GJ_genome/10-maker0806
+export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/maker/bin/:$PATH
+mpiexec -n 32 /home/lx_sky6/yt/soft/maker/bin/maker
+
+##/home/lx_sky6/yt/soft/maker/bin/maker -CTL生成配置文件修改
+
+##10-eggnog
+export PATH=/home/lx_sky6/software/miniconda3/envs/py_37/bin/:$PATH
+cd /home/lx_sky6/yt/0729_Carex/10-eggnog
+/home/lx_sky6/yt/soft/eggnog-mapper/emapper.py -i Cbre_protein.fasta --output Cbre_annotation -m diamond --cpu 64
+
+##10-intreproscan
+##InterProScan release 5.37-76.0 or later will only run with Java version 11.*++ **
+http://ftp.ebi.ac.uk/pub/software/unix/iprscan/5/
+##conda create -n interpro -c bioconda interproscan
+##安装的是
+version_major=5.54
+version_minor=87.0
+##所以我们去下载最新数据库到conda安装的data里面
+##wget ftp://ftp.ebi.ac.uk/pub/software/unix/iprscan/5/5.59-91.0/interproscan-5.59-91.0-64-bit.tar.gz
+##参考https://blog.csdn.net/huiwenke/article/details/123458767
+cd /home/lx_sky6/yt/soft/miniconda3/envs/interpro/share/InterProScan
+./bin/hmmer/hmmer3/3.1b1/hmmpress -f data/sfld/4/sfld.hmm
+./bin/hmmer/hmmer3/3.1b1/hmmpress -f data/superfamily/1.75/hmmlib_1.75
+
+##运行
+export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/interpro/bin:$PATH
+cd /home/lx_sky6/yt/0729_Carex/10-interproscan
+/home/lx_sky6/yt/soft/miniconda3/envs/interpro/share/InterProScan/interproscan.sh -dp -b genome.iprscan -f TSV,GFF3 -goterms -iprlookup -pa -t p -cpu 60 -i Cbre_protein.fasta  -appl Pfam,Panther,Gene3D,Superfamily,CDD
+
+##GFAP注释
+##conda install --file requirements.txt
+##下载kegg.txt.gz数据库上传到database文件夹下，并解压。##下载链接(https://pan.baidu.com/s/1vSzlYjpTfcYovxt3notUnA#list/path=%2FGFAP_database)
+export PATH=/home/lx_sky6/software/miniconda3/envs/yt/bin/:$PATH ##创建一个python3的环境
+cd /home/lx_sky6/yt/soft/GFAP-linux
+mkdir work_file
+python3 /home/lx_sky6/yt/soft/GFAP-linux/GFAP-linux.py -qp Cbre_protein.fasta -awd psd -kegg -go -cpu 30 -o ./work_file 
+## -awd 指定数据库（psd: plant-special database, td: total database, nr: Non-redundant protein sequence database）
+##-qp 蛋白序列  -qn 核酸序列 
+## -cpu 默认16
+## -am 比对模式fast or sensitive, the default is fast.
+## -kegg -go -pfam
+##-o 输出目录
+mv work_file /home/lx_sky6/yt/0729_Carex/10-GFAP
+##python3 /home/lx_sky6/yt/soft/GFAP-linux/GFAP-linux.py -qp Cbre_protein.fasta -awd psd -pfam -kegg -go -cpu 30 -o ./work_file
+##python3 /home/lx_sky6/yt/soft/GFAP-linux/GFAP-linux.py -qp Cbre_protein.fasta -awd nr -cpu 20 -o ./work_file_nr
+##python3 /home/lx_sky6/yt/soft/GFAP-linux/GFAP-linux.py -qp Cbre_protein.fasta -awd swissport -cpu 20 -o ./work_file_swissport
+
+##合并
+GFAP 直接产生的注释结果所采用的格式是有利于下游直接分析的(比如可视化)。但，在 最终呈现时需要对结果进行进一步的归纳整理。因此，开发了合并功能。
+python GFAP-linux.py -mr -qp/qn (序列文件，以便于为整理结果提供所有 ID) -rp (需要将待 归纳结果放入一个空文件夹并在此输入该文件夹的位置，注意移动文件的过程中不要更改 文件名字) -o (结果文件的保存路径)。例如，
+python3 GFAP-linx.py -mr -qp Cbre_protein.fasta -rp ./merge -o annotation_result.txt
+
+
+##10 swissport
+
+
+diamond blastp -d /home/lx_sky6/yt/database/uniprot_sport/uniprot.fasta -q ./Cbre_protein.fasta -o output_sprot.blastp -f 6 --more-sensitive -p 80 -e 1e-5 --max-target-seqs 1
+
+cat output_sprot.blastp | awk '{print $1}' | uniq > sprot.list
+seqkit grep -v -f sprot.list ./Cbre_protein.fasta > proteins.trembl.fasta
+
+diamond blastp -d /home/lx_sky6/yt/database/uniprot_sport/uniprot_trembl.fasta -q proteins.trembl.fasta -o output_trembl.blastp -f 6 --more-sensitive -p 110 -e 1e-5 --max-target-seqs 1
+
+cat output*blastp > output.blastp
+rm proteins.trembl.fasta
+
+##11-ncRNA
+##1-infernal
+cd /home/lx_sky6/yt/0729_Carex/11-ncRNA/1-infernal
+export PATH=/home/lx_sky6/software/miniconda3/bin:$PATH
+cmscan --rfam --cut_ga --nohmmonly --tblout rna.tblout --fmt 2 --clanin /home/lx_sky6/database/Rfam.clanin -o rna.cmscan --cpu 60 /home/lx_sky6/database/Rfam.cm  ../../genome.Carex_breviculmis.fa
+
+##下载family.types
+cp /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/13-ncRNA/3-infernal/family.types .
+cat family.types | awk 'BEGIN {FS=OFS="\t"}{split($3,x,";");class=x[2];print $1,$2,$3,class}' > rfam_anno_class.txt
+awk 'BEGIN{OFS="\t";} {if(FNR==1) print "target_name\taccession\tquery_name\tquery_start\tquery_end\tstrand\tscore\tEvalue"; if(FNR>2 && $20!="=" && $0!~/^#/) print $2,$3,$4,$10,$11,$12,$17,$18; }'  rna.tblout >rna.tblout.final
+##统计类型及数量
+awk 'BEGIN{OFS=FS="\t"} ARGIND==1{a[$2]=$4;} ARGIND==2{type=a[$1]; if(type=="") type="Others"; count[type]+=1;} END{for(type in count) print type, count[type];}' rfam_anno_class.txt rna.tblout.final > infernal.result
+##统计长度
+awk 'BEGIN{OFS=FS="\t"}ARGIND==1{a[$2]=$4;}ARGIND==2{type=a[$1]; if(type=="") type="Others"; if($6=="-")len[type]+=$4-$5+1;if($6=="+")len[type]+=$5-$4+1}END{for(type in len) print type, len[type];}' rfam_anno_class.txt rna.tblout.final >infernal_length.result
+
+
+###2-trna
+cd /home/lx_sky6/yt/0729_Carex/11-ncRNA/2-trna
+export PATH=/home/lx_sky6/yt/soft/tRNAscan-SE-2.0/bin:$PATH
+export PERL5LIB=/home/lx_sky6/yt/soft/tRNAscan-SE-2.0/lib:$PERL5LIB
+/home/lx_sky6/yt/soft/tRNAscan-SE-2.0/tRNAscan-SE -b trnascan.bed -o trna.out -f trna.structure -s trna.isospecific -m trna.stats -l log.txt -H -y --detail /home/lx_sky6/yt/0729_Carex/genome.Carex_breviculmis.fa
+/home/lx_sky6/yt/soft/tRNAscan-SE-2.0/bin/EukHighConfidenceFilter -i trna.out -s trna.isospecific -o . -p filter
+cat filter.out | grep "high confidence set" > trna.final.out
+
+##3. merge infernal and tRNAscan results
+cat 1-infernal/rna.tblout.final |grep -v 'tRNA' | sed '1d' | sed -e "s/^/Infernal\t/g" -e "s/^/.\t/g" -e "s/   RF/\tNote=Rfam_accession_RF/g" | awk '{print $5,$2,$3,$6,$7,$9,$8,$1,$4}' | sed "s/ /\t/g"  > infernal.gff3 ##大空格及tab
+cat 2-trna/trna.final.out |awk '{print $1, $2}' | sed "s/^/.tRNA - /g"|awk '{print $3, $1, $4, $2}' | sed "s/ //g" > trna.id
+for id in $(cat trna.id); do strand=$(grep "$id" 2-trna/trnascan.bed|awk '{print $6}');echo "$id $stand"|grep "$1" >>trna.strand;done
+paste 2-trna/trna.final.out trna.strand | sed -e "s/^/tRNAscan\t/g" -e "s/^/.\t/g"|awk '{print $3,$2,$7,$5,$6,$11,$21,$1}'| sed "s/ /\t/g" | sed "s/tRNAscan\t/tRNAscan\ttRNA-/g" >t1
+cat 2-trna/trna.final.out |awk '{print $6}' | sed "s/^/Note=Anticodon_/g"  >t2
+paste t1 t2 >tRNAscan.gff3
+cat *.gff3|sort -k1 -k3|sed '1i ##the score numbers of column 6 are infernal scores' | sed '1i ##non-coding RNAs in Carex_breviculmis'|sed '1i ##gff-version 3' > ncRNAs.gff3
+
+
+##比较基因组
+灯芯草科2+菠萝1+禾本科4+莎草科4+葡萄1+拟南芥1
+
+
+
+
+
+##12-ZDH
+##拷贝选择的物种蛋白序列，并删除序列id多余的东西
+##例如>Zm00001d022343_T006 pacid=...............   改成  >Zm00001d022343_T006
+##加前缀
+mkdir 1-renamed_pep
+for species in $(cat species.list); do cat 1-renamed_pep/$species.faa | seqkit seq -n | awk '{print $1}' | sed "s/^/$species-/g" > t1; cat 1-renamed_pep/$species.faa | seqkit seq -s -w 0 > t2; paste t1 t2 | seqkit tab2fx | seqkit seq -w 0 > $species.faa; rm t1 t2; done
+##删除*和空格等
+sed -i "s/*//g" *faa && sed -i "s/ //g" *faa
+##替换名字将aa后缀改成aa.fas后缀并替换1-renamed_pep中的文件
+##如Acom.faa 改成Acom.aa.fas
+
+##双向blast
+export PATH=/home/lx_sky6/software/miniconda3/envs/yt/bin:$PATH
+python batch_reciprocal_blast.py REF.fas 1-renamed_pep
+
+
+mkdir 2-cds
+ls 2-cds/*|sed 's/.fasta//g' |sed 's/2-cds\///g' >species.list
+for species in $(cat species.list); do cat 2-cds/$species.fasta | seqkit seq -n | awk '{print $1}' | sed "s/^/$species-/g" > t1; cat 2-cds/$species.fasta | seqkit seq -s -w 0 > t2; paste t1 t2 | seqkit tab2fx | seqkit seq -w 0 > $species.fasta; rm t1 t2; done
+##将修改的文件替换2-cds的文件
+cp  1-renamed_pep/*.fas 2-cds
+##此时2-cds文件夹下面是物种成对的fas和fasta （如：Acom.aa.fas Acom.fasta ,注意两个文件里面的id要一致，文件名前缀也要一致）
+
+##export PATH=/home/lx_sky6/software/miniconda3/envs/yt/bin:$PATH
+python2 /home/lx_sky6/yt/0310_aquatic_botany/ZDH/parsingLIST.py ./  /home/lx_sky6/yt/0310_aquatic_botany/ZDH/2-cds/
+##ortholog目录一共生成10832个ortholog.fasta
+
+
+mkdir 3-ortholog_cds
+cp 2-cds/*.fasta 3-ortholog_cds 
+##修改后缀为.fna
+
+python2 /home/lx_sky6/yt/script/positive_select/singlePep2CDS.py 3-ortholog_cds/ ortholog/
+##生成SingleCopyCds文件夹，包含cds的直系同源，共获得2111个直系同源基因。
+##备份，记得删除id行-之后的东西，与tree保持一致用于后续psg及reg分析
+cp -r ortholog/ SingleCopyPep ##直系同源蛋白序列文件
+cp -r SingleCopyCds SingleCopyCds.bak ##直系同源蛋白核酸文件
+##其中SingleCopyCds和SingleCopyPep就可以做后续的正选择分析以及物种分化时间估算（氨基酸和核酸）
+ls SingleCopyCds/*.fasta|cut -d '/' -f2 >SingleCopyCds_gene.list
+for fa in $(cat SingleCopyCds_gene.list); do sed -i 's/-.*//g' SingleCopyCds/$fa;done
+for fa in $(cat SingleCopyCds_gene.list); do sed -i 's/-.*//g' SingleCopyPep/$fa;done
+
+
+##positive 
+##树文件，以苔草属为前景支，筛选苔草属特异性正选择基因。
+((Atha10,Vvin),((((Jinf,Jeff),(((Csco,Ccri),Cbre),Clit) #1),((Sbic,Zmay),(Bdis,Osat))),Acom)); 
+
+export PATH=/home/lx_sky6/software/miniconda3/bin/:$PATH
+cd /home/lx_sky6/yt/0729_Carex/12-ZDH/positive/
+pep=/home/lx_sky6/yt/0729_Carex/12-ZDH/SingleCopyPep
+pamlpip=/home/lx_sky6/czyf/rnaseq_fmj/software/paml_2.3.pl
+cds=/home/lx_sky6/yt/0729_Carex/12-ZDH/SingleCopyCds
+tree=/home/lx_sky6/yt/0729_Carex/12-ZDH/positive/input.tree
+
+perl $pamlpip -i=$cds -t=$tree -m=ModelAbranchSite -m=NullModelAbranchSite
+python /home/lx_sky6/yt/script/positive_select/branch_site_steve1.py ./run_paml ./prank
+##125个基因
+
+less paml_out.steve|cut -d '    ' -f1|sed 's/.bes.*//g' >PSG.og
+for id in $(cat PSG.og); do grep 'Cbre' ../ortholog/$id.fasta |sed 's/>Cbre-//g' >>Carex.PSG ;done
+
+
+##REG
+cd /home/lx_sky6/yt/0729_Carex/12-ZDH/REG
+export PATH=/home/lx_sky6/software/miniconda3/bin/:$PATH
+
+pep=/home/lx_sky6/yt/0729_Carex/12-ZDH/SingleCopyPep
+pamlpip=/home/lx_sky6/czyf/rnaseq_fmj/software/paml_2.3.pl
+cds=/home/lx_sky6/yt/0729_Carex/12-ZDH/SingleCopyCds
+tree=/home/lx_sky6/yt/0729_Carex/12-ZDH/positive/input.tree
+
+perl $pamlpip -i=$cds -t=$tree -m=Model01ratio -m=Model2RatioBranch
+python /home/lx_sky6/yt/script/positive_select/branch_steve.py ./run_paml prank
+
+less paml_out.steve|cut -d ' ' -f1|sed 's/.bes.*//g' >REG.og
+for id in $(cat REG.og); do grep 'Cbre' ../ortholog/$id.fasta |sed 's/>Cbre-//g' >>Carex.REG ;done
+##487 个基因
+
+##12-ZDH-4Carex
+##三个低海拔物种和高海拔Clit做比较，筛选高海拔适应相关基因
+mkdir 12-ZDH-4Carex
+mkdir 1-renamed_pep 2-cds 3-ortholog_cds
+
+cp ../12-ZDH/1-renamed_pep/C* 1-renamed_pep
+cp ../12-ZDH/2-cds/C* 2-cds/
+cp ../12-ZDH/3-ortholog_cds/C* 3-ortholog_cds/
+cp 1-renamed_pep/Cbre.aa.fas  ./REF.fas ##自己注释的物种做参考
+
+##生成SingleCopyCds文件夹，包含cds的直系同源，共获得6059个直系同源基因。
+
+##PSG
+##642Cbre
+##过滤之后541个
+
+##REG
+##2716个regs
+
+
+
+
+##Clit高海拔物种作为前景支
+##PSG
+796
+
+
+
+
+
+
+
+
+##12-orthofinder
+#simplify the sequence name
+##ls 1-proteins-raw/*|sed 's/.faa//g' |sed 's/1-proteins-raw\///g' >species.list
+##for species in $(cat species.list); do cat 1-proteins-raw/$species.faa | seqkit seq -n | awk '{print $1}' | sed "s/^/$species-/g" > t1; cat 1-proteins-raw/$species.faa | seqkit seq -s -w 0 > t2; paste t1 t2 | seqkit tab2fx | seqkit seq -w 0 > $species.faa; rm t1 t2; done
+#remove th redundant protein sequences
+cd /home/lx_sky6/yt/0729_Carex/12-orthofinder
+export PATH=/home/lx_sky6/software/miniconda3/bin:$PATH
+##直接拷贝12-ZDH问件下面1-renamed_pep的结果进行cd-hit
+for species in $(cat species.list); do cd-hit -i $species.faa -o 2-proteins/$species.faa -c 0.99 -n 5 -M 280000 -d 0 -T 32; done
+sed -i "s/*//g" 2-proteins/*faa && sed -i "s/ //g" 2-proteins/*faa && sed -i "s/\.$//g" 2-proteins/*faa
+rm *fa 2-proteins/*clstr
+##orthofinder -f 2-proteins -t 30 -a 30 -S diamond -og
+orthofinder -f 2-proteins  -S diamond -M msa -T fasttree -t 60 -a 60 ##(##export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/orthofinder/bin/:$PATH ##要使用-fasttree模式用这个环境)
+###共33732 OG
+
+##statistics统计
+#the universal orthogroups present in all species
+cat ../Orthogroups/Orthogroups.GeneCount.tsv|tail -n +2 | grep -v "   0       " | cut -f 1 >universal_orthogroups.list ##7411
+
+#universal single-copy orthogroups/genes
+ls ../Single_Copy_Orthologue_Sequences/*| cut -d "/" -f 3|sed "s/.fa//g" > single-copy.list ##414
+for num in $(seq 10); do echo '414' >> 1-single-copy; done
+
+#universal multi-copy orthogroups
+cat universal_orthogroups.list | grep -v -f single-copy.list > multi-copy.list  ##6997
+
+#multi-copy genes/orthologs for each species
+for family in $(cat multi-copy.list); do cat ../Orthogroup_Sequences/$family.fa >> temp; done
+for species in $(cat ../../species.list); do grep -c "$species" temp >> 2-multi-copy; done ##排序是按照species.list
+rm temp
+
+##orthogroups only present in all Carex species
+cat ../Orthogroups/Orthogroups.GeneCount.tsv|tail -n +2 | cut -d "    " -f 1,5,6|grep -v "    0"|cut -d "     " -f 1 >temp.list  ##11557
+
+for family in $(cat temp.list); do a=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $2}'); b=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $3}'); c=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $4}'); d=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $9}'); e=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $10}'); f=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $11}'); g=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $12}'); h=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $13}'); j=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $14}');  test "$a" = 0 -a "$b" = 0 -a "$c" = 0 -a "$d" = 0 -a "$e" = 0 -a "$f" = 0 -a "$g" = 0 -a "$h" = 0 -a "$j" = 0 && echo $family >> Carex.orthogroups.list; done
+
+
+for family in $(cat 3s.list); do  a=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $2}'); b=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $3}'); c=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $4}'); d=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $6}'); e=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $7}'); f=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $8}'); g=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $9}'); h=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $10}'); i=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $11}'); j=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $12}'); l=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $14}'); m=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $15}'); n=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $16}'); o=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $17}');  q=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $19}'); r=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $20}'); s=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $21}'); t=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $22}'); u=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $23}'); v=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $24}'); test "$a" = 0 -a "$b" = 0 -a "$c" = 0 -a "$d" = 0 -a "$e" = 0 -a "$f" = 0 -a "$g" = 0 -a "$h" = 0 -a "$i" -a "$j" = 0  -a "$l" = 0 -a "$m" = 0 -a "$n" = 0 -a "$o" = 0 -a "$q" = 0 -a "$r" -a "$s" = 0 -a "$t" = 0 -a "$u" = 0 -a "$v" = 0 && echo $family >> 3s.only.list; done
+
+
+
+
+for family in $(cat tmp.list); do  a=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $3}'); b=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $4}'); d=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $6}'); e=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $7}'); g=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $9}'); h=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $10}'); i=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $11}'); j=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $12}'); test   "$b" = 0 -a "$d" = 0 -a "$e" = 0 -a "$g" = 0 -a "$h" = 0 -a "$i" -a "$j" = 0  && echo $family >> comm2.og; done
+
+
+##for family in $(cat temp.list); do a=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $2}'); b=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $3}'); c=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $4}'); d=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $7}'); e=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $8}'); f=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $9}'); g=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $10}'); h=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $11}');  test "$a" = 0 -a "$b" = 0 -a "$c" = 0 -a "$d" = 0 -a "$e" = 0 -a "$f" = 0 -a "$g" = 0 -a "$h" = 0  && echo $family >> Carex.orthogroups.list; done
+
+less Carex.orthogroups.list|wc -l ##746
+for family in $(cat Carex.orthogroups.list); do cat ../Orthogroup_Sequences/$family.fa >> temp; done
+for species in $(cat ../../species.list); do grep -c "$species" temp >> 3-Carex; done
+
+##提起Carex共有序列做富集
+for id in $(cat Carex.orthogroups.list); do grep $id ../Orthogroups/Orthogroups.txt | cut -d ':' -f2|sed 's/ /\n/g'|sed '/^$/d'|sort -n |cut -d '-' -f2 >3-Carex.fa.id; done ##2497
+
+
+
+
+#Number of genes in species-specific orthogroups
+cat ../Comparative_Genomics_Statistics/Statistics_PerSpecies.tsv | sed -n '10p' | sed 's/Number of genes in species-specific orthogroups\t//g' | sed "s/\t/\n/g" | col -b > 4-species-specific
+
+#number of genes in the remaining orthogroups
+cat ../Comparative_Genomics_Statistics/Statistics_PerSpecies.tsv | sed -n '3p'| sed "s/Number of genes in orthogroups\t//g" |  sed "s/\t/\n/g"  |col -b > num1
+paste 1-single-copy 2-multi-copy 3-Carex 4-species-specific | sed "s/\t/\+/g" | bc > num2
+paste num1 num2 | sed "s/\t/-/g" | bc > 5-remaining
+#Number of unassigned genes
+cat ../Comparative_Genomics_Statistics/Statistics_PerSpecies.tsv | sed -n '4p' | sed 's/Number of unassigned genes\t//g' | sed "s/\t/\n/g" | col -b > 6-unassigned_genes 
+
+paste ../../species.list 1* 2* 3* 4* 5* 6*|sed  "1i\Species\tSingle-copy orthologs\tMulti-copy orthologs\tCommon genes unique to Carex\tSpecies-specific genes\tOther orthologs\tUnassigned genes" > statistics.txt
+
+
+
+##tree
+mkdir 3-tree/ && cd 3-tree
+ls ../Results*/Single_Copy_Orthologue_Sequences/ | cut -d "/" -f 4 | sed "s/.fa//g" > loci.list ##213
+
+mkdir 0-raw 1-mafft 2-trim 3-ML
+cd 0-raw
+##修改每个og下面的序列名字为物种名
+for loci in $(cat ../loci.list); do cat ../../Results_*/Single_Copy_Orthologue_Sequences/$loci.fa | seqkit seq -n | cut -d "-" -f 1 > t1; cat ../../Results_*/Single_Copy_Orthologue_Sequences/$loci.fa | seqkit seq -s -w 0 > t2; paste t1 t2 | seqkit tab2fx > $loci.fa; rm t1 t2; done
+
+#phylogenetic tree
+cd tree/
+##export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/orthofinder/bin/:$PATH
+for gene in $(sed -n '1,1000p' loci.list); do linsi --thread 24  0-raw/$gene.fa > 1-mafft/$gene.mafft.fa; done
+
+
+cd 2-trim
+for gene in $(cat ../loci.list); do java -jar /home/lx_sky6/yt/soft/BMGE/bmge/BMGE-1.12/BMGE.jar -i ../1-mafft/$gene.mafft.fa -t AA -of $gene.fas >> ../log.trim; done
+perl /home/lx_sky6/software/FASconCAT-G/FASconCAT-G_v1.05.1.pl -s -l
+mv FcC* ../3-ML && cd ../3-ML
+
+cd 3-ML
+#reroot the outgroup as the first taxon in the fas file
+echo 'Atha10' >list
+cat *fas | seqkit grep -f list | seqkit seq -u -w 0 > outgroup.fa (.fas为FcC_supermatrix.fas)
+cat *fas | seqkit grep -v -f list | seqkit seq -u -w 0 > ingroup.fa
+cat outgroup.fa ingroup.fa > FcC_supermatrix.fas
+rm ingroup* outgroup* list
+iqtree -s FcC_supermatrix.fas -p FcC_supermatrix_partition.txt -m MFP --mset LG --msub nuclear --rclusterf 10 -B 1000 --alrt 1000 -T AUTO  
+ 
+
+cd 4-mcmctree
+mkdir 0-phylip
+for loci in $(cat ../loci.list); do readal -in ../2-trim/$loci.fas -out 0-phylip/$loci.phy -phylip3.2; done
+cat 0-phylip/*phy > input.phy
+mcmctree mcmctree.ctl ##(ndata=213个单拷贝)
+
+#for the protein sequences
+rm out.BV rst*
+cp /home/lx_sky6/software/paml4.9j/dat/lg.dat .
+for file in tmp*ctl; do sed -i "s/model = 0/model = 2/g" $file; sed -i "s/aaRatefile = /aaRatefile = lg.dat/g" $file; sed -i "s/method = 0/method = 1/g" $file; done ##lg.dat
+##for file in tmp*ctl; do sed -i "s/model = 0/model = 2/g" $file; sed -i "s/aaRatefile = /aaRatefile = wag.dat/g" $file; sed -i "s/method = 0/method = 1/g" $file; done ##wag.dat
+for file in tmp*ctl; do codeml $file; cat rst2 >> in.BV; done
+
+
+
+#re-run using "usedata = 2" to finish the final step
+cd 2-divergence
+cp ../1-BV/in.BV 1-run/
+mcmctree mcmctree.ctl
+
+cp ../1-BV/in.BV 2-run/
+mcmctree mcmctree.ctl
+
+#repeat the run at least twice
+#check the convergence "mcmc.txt" using TRACER
+#final results in FigTree.tre
+
+
+##10 个物种修改版本
+
+##单拷贝 414
+(Atha10,((((Zmay,Sbic),(Bdis,Osat)),((Cbre,Clit),(Jeff,Jinf))),Acom);
+
+(((((Zmay,Sbic),(Bdis,Osat)),((Cbre,Clit),(Jeff,Jinf))),Acom),Atha10);
+
+(((((Sbic,Zmay),(Bdis,Osat)),((Jinf,Jeff),(Cbre,Clit))),Acom),Atha10);
+
+
+
+
+
+
+
+
+##4个莎草科物种做正选择分析
+## 三个高海拔物种做为前景枝 (((Csco,Ccri) #1,Cbre),Clit #1));
+cp ../12-orthofinder/C* 2-proteins/
+export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/orthofinder/bin/:$PATH
+orthofinder -f 2-proteins -t 60 -a 60 -S diamond -og
+
+##得到8532个直系同源基因
+##当序列数据很多时，记得用/home/lx_sky6/yt/script/positive_select/paml_2.3_development.pl脚本，里面是用的prank-170703，不然会报错
+cd /home/lx_sky6/yt/0729_Carex/12-orthofinder-4Carex/2-proteins/OrthoFinder/Results_Aug19
+ls Single_Copy_Orthologue_Sequences/*.fa|cut -d '/' -f2 >SingleCopyCds_gene.list
+
+##根据pep序列提取cds序列
+python2 /home/lx_sky6/yt/script/positive_select/singlePep.fasta2CDS.fasta.py cds/ ./Single_Copy_Orthologue_Sequences ##cds后缀改成fasta，生成SingleCopyCds文件夹
+for fa in $(cat SingleCopyCds_gene.list); do sed -i 's/-.*//g' SingleCopyCds/$fa;done
+
+cd /home/lx_sky6/yt/0729_Carex/12-orthofinder-4Carex/3-positive
+##(((Csco #1,Ccri #1) #1,Cbre),Clit #1));
+python /home/lx_sky6/yt/script/positive_select/branch_site_steve1.py ./run_paml ./prank
+less paml_out.steve|cut -d ' ' -f1|sed 's/.bes.*//g' >PSG.og
+for id in $(cat PSG.og); do grep 'Cbre' ../2-proteins/OrthoFinder/Results_Aug19/Single_Copy_Orthologue_Sequences/$id.fa |sed 's/>Cbre-//g' >>Cbre.PSG ;done
+##841个psgs
+cd /home/lx_sky6/yt/0729_Carex/12-orthofinder-4Carex/3-REG
+##(((Csco #1,Ccri #1) #1,Cbre),Clit #1));
+python /home/lx_sky6/yt/script/positive_select/branch_steve.py ./run_paml prank
+##1288个regs
+
+
+
+##cafe5
+cp ../12-orthofinder/3-tree/4-mcmctree/2-divergence/FigTree.tre .
+cp ../12-orthofinder/Results_Aug17/Orthogroups/Orthogroups.GeneCount.tsv .
+
+cat FigTree.tre | sed 's/\[[^]]\+\]//g'| awk -F "=" '/UTREE/{print $2} ' > input.tree.nwk
+sed -e 's/:/\n:/g' -e 's/\([),]\)/\n\1/g' input.tree.nwk |awk '{if($1~/:$/){printf ":"100*$2} else {printf $0}}' |sed 's/\s\+//g' > input.tree
+
+
+sed 's/[a-zA-Z0-9]\+$//' Orthogroups.GeneCount.tsv| awk '{print $1"\t"$0}' > input.tab
+
+#过滤物种特异性基因家族
+##less input.tab |awk '{sp=0; for(i=3; i<= NF; i++){if($i>0) {sp+=1}} ; if(sp>=2 || NR ==1 ){print $0}}' > input_genecount_f1.tab
+#过滤单个物种基因过多的家族
+##less input_genecount_f1.tab|awk '{sp=0; for(i=3; i<= NF; i++) {if($i>100){sp+=1}} ; if(sp < 1 || NR==1 ){print $0}}' >input_genecount_s.tab
+
+nohup cafe5 --infile input_genecount_s.tab  --tree input.tree --output_prefix cafe_ortho --cores 30 &
+
+##根据得到的扩张收缩基因家族id从Base_change.tab中提去这些家族的扩张收缩具 体情况
+##14节点（第16列）为苔草属节点，2节点(第4列)为Cbre节点
+less -S Base_branch_probabilities.tab |awk '$16<0.05 && NR != 1' > Carex.genefam.id
+less -S Base_branch_probabilities.tab |awk '$4<0.05 && NR != 1' > Cbre.genefam.id
+awk '{ if(NR==FNR){A[$1] = 1} else{ if(FNR==1 || A[$1]){print $0}}}' Cbre.genefam.id Base_change.tab >Cbre_change.tab.genefam
+awk '{ if(NR==FNR){A[$1] = 1} else{ if(FNR==1 || A[$1]){print $0}}}' Carex.genefam.id Base_change.tab >Carex_change.tab.genefam
+
+less Cbre_change.tab.genefam |awk '$4>0' > Cbre_change.tab.genefam.increase
+less Cbre_change.tab.genefam |awk '$4<0' > Cbre_change.tab.genefam.decrease
+less Carex_change.tab.genefam |awk '$16>0' > Carex_change.tab.genefam.increase
+less Carex_change.tab.genefam |awk '$16<0' > Carex_change.tab.genefam.decrease
+
+awk 'NR != 1 {print $1}'  Cbre_change.tab.genefam.increase >Cbre_change.tab.genefam.increase.id ##321 og
+awk '{print $1}' Cbre_change.tab.genefam.decrease > Cbre_change.tab.genefam.decrease.id ##86 og
+awk 'NR != 1 {print $1}'  Carex_change.tab.genefam.increase >Carex_change.tab.genefam.increase.id ##31 og 
+awk '{print $1}'   Carex_change.tab.genefam.decrease >Carex_change.tab.genefam.decrease.id ##1 og
+
+mkdir Carex_funication && cd Carex_funication
+for id in $(cat Carex_change.tab.genefam.increase.id); do cat ../../../12-orthofinder/Results_Aug17/Orthogroups/Orthogroups.txt | grep "$id" | sed "s/ /\n/g" | grep 'Cbre' >$id.list; echo "$id $(cat $id.list|wc -l)" >>gene.number; done
+cat OG00*.list >3all_expansion.id
+sed -i 's/^Cbre-//g' all_expansion.id ##302个基因
+
+
+for id in $(cat Carex_change.tab.genefam.decrease.id); do cat ../../../12-orthofinder/Results_Aug17/Orthogroups/Orthogroups.txt | grep "$id" | sed "s/ /\n/g" | grep 'Cbre' >$id.list; echo "$id $(cat $id.list|wc -l)" >>gene.number; done
+cat OG00*.list >all_constra.id
+sed -i 's/^Cbre-//g' all_constra.id ##2个
+
+mkdir Cbre_funication && cd Cbre_funication
+for id in $(cat Cbre_change.tab.genefam.increase.id); do cat ../../../12-orthofinder/Results_Aug17/Orthogroups/Orthogroups.txt | grep "$id" | sed "s/ /\n/g" | grep 'Cbre' >$id.list; echo "$id $(cat $id.list|wc -l)" >>gene.number; done
+cat OG00*.list >all_expansion.id 
+sed -i 's/^Cbre-//g' all_expansion.id ##2308个基因 (cat gene.number|awk '{print $2}'|awk '{sum+=$1}END{print sum}')
+
+for id in $(cat Cbre_change.tab.genefam.decrease.id); do cat ../../../12-orthofinder/Results_Aug17/Orthogroups/Orthogroups.txt | grep "$id" | sed "s/ /\n/g" | grep 'Cbre' >$id.list; echo "$id $(cat $id.list|wc -l)" >>gene.number; done
+cat OG00*.list >all_constra.id
+sed -i 's/^Cbre-//g' all_constra.id ##86个基因
+
+
+##Ccri扩张268，Clit扩张185，Csco扩张186.
+
+
+
+
+
+##WGD
+###(sed 's/.MSUv7.0//g' Osativa_323_v7.0.gene.gff3 >tmp.gff3水稻)
+export PATH=/home/lx_sky6/software/miniconda3/envs/wgdi2/bin/:$PATH
+cp /home/lx_sky6/yt/database/Vitis_vinifera_v2.1/Phytozome/Vvinifera_457_v2.1.gene.gff3 Vvin.gff3
+cp /home/lx_sky6/yt/database/Vitis_vinifera_v2.1/Phytozome/Vvinifera_457_v2.1.cds.fa ./Vvin.cds.fasta
+cp /home/lx_sky6/yt/database/Vitis_vinifera_v2.1/Phytozome/Vvinifera_457_v2.1.protein.fa ./Vvin.protein.fasta
+cp  /home/lx_sky6/yt/database/Vitis_vinifera_v2.1/Phytozome/Vvinifera_457_Genoscope.12X.fa .
+
+
+#修改gff，以及protein和cds的名字
+sed -i 's/.v2.1//g' Vvin.gff3
+
+
+```
+chr1    phytozomev13    gene    14302888        14303488        .       -       .       ID=VIT_201s0010g00010.v2.1;Name=VIT_201s0010g00010
+修改为
+chr1    phytozomev13    gene    14302888        14303488        .       -       .       ID=VIT_201s0010g00010;Name=VIT_201s0010g00010
+```
+##获得长度文件
+python /home/lx_sky6/software/miniconda3/envs/jcvi/generate_conf.py -p Vvin Vvinifera_457_Genoscope.12X.fa  Vvin.gff3
+##生成Vvin.gff和Vvin.len文件 ,记得一定要删除Vvin.gff文件
+```
+chr1    23037639        1629
+chr10   18140952        1037
+chr11   19818926        1239
+chr12   22702307        1542
+chr13   24396255        1559
+chr14   30274277        1948
+chr15   20304914        1217
+chr16   22053297        1356
+chr17   17126926        1157
+chr18   29360087        2116
+chr19   24021853        1443
+chr2    18779844        1169
+chr3    19341862        1319
+chr4    23867706        1580
+chr5    25021643        1705
+chr6    21508407        1484
+chr7    21026613        1569
+chr8    22385789        1688
+chr9    23006712        1407
+chrUn   43154196        2850
+```
+
+python /home/lx_sky6/yt/script/WGDI/test/01.getgff.py Vvin.gff3 old.gff
+##生成old.gff文件
+```
+chr1    VIT_201s0010g00010.1    14302888        14303488        -
+chr1    VIT_201s0010g00020.1    14354642        14356756        -
+chr1    VIT_201s0010g00020.2    14355486        14356756        -
+```
+python /home/lx_sky6/yt/script/WGDI/test/02.gff_lens.py old.gff  Vvin.gff Vvin.gff
+##获得重新命名的Vvin.gff，前一个Vvin.gff为加在里面的前缀
+```
+chr1    Vvin.gffchr1g00001      12837   26777   +       1       VIT_201s0011g00010.1
+chr1    Vvin.gffchr1g00002      33171   35791   +       2       VIT_201s0011g00030.1
+```
+
+
+##给蛋白和cds重新命名
+python /home/lx_sky6/yt/script/WGDI/test/03.seq_newname.py Vvin.gff Vvin.protein.fasta Vvin.rename.protein.fasta
+python /home/lx_sky6/yt/script/WGDI/test/03.seq_newname.py Vvin.gff Vvin.cds.fasta Vvin.rename.cds.fasta
+
+
+##针对自己用evm注释的物种文件
+##EVM生成的gff和cds等都要改名字
+cp ../9-evm/5-RUN1/EVM.all.gff ./Cbre.gff3
+cp ../9-evm/5-RUN1/Cbre_protein.fasta ./Cbre.protein.fasta
+cp ../9-evm/5-RUN1/Cbre_cds.fasta ./Cbre.cds.fasta
+```
+sed -i 's/evm.TU/evm.model/g' Cbre.gff3
+##是gff3和cds，pep的序列id一致
+gff3:scaffold001	EVM	mRNA	151969	152899	.	-	.	ID=evm.model.scaffold001.1;Parent=evm.model.scaffold001.1;Name=EVM%20prediction%20scaffold001.1
+cds:evm.model.scaffold001.1 gene=evm.TU.scaffold001.1
+```
+
+python /home/lx_sky6/software/miniconda3/envs/jcvi/generate_conf.py -p Cbre ../genome.Carex_breviculmis.fa Cbre.gff3
+##一定删除生成的Cbre.gff文件
+
+python /home/lx_sky6/yt/script/WGDI/test/01.getgff.py Cbre.gff3 old.gff
+python /home/lx_sky6/yt/script/WGDI/test/02.gff_lens.py old.gff  Cbre.gff Cbre.gff
+
+python /home/lx_sky6/yt/script/WGDI/test/03.seq_newname.py Cbre.gff Cbre.cds.fasta Cbre.rename.cds.fasta
+python /home/lx_sky6/yt/script/WGDI/test/03.seq_newname.py Cbre.gff Cbre.protein.fasta Cbre.rename.protein.fasta
+##其他物种以此处理
+
+##此刻我们就获得了需要分析的物种的改了名的蛋白和cds文件
+
+
+##比对
+##物种内
+diamond makedb --in Cbre/Cbre.rename.protein.fasta --db Cbre
+diamond blastp --db Cbre -q Cbre/Cbre.rename.protein.fasta --outfmt 6 --out Cbre.blastp.txt --threads 30
+
+diamond makedb --in Vvin/Vvin.rename.protein.fasta --db Vvin
+diamond blastp --db Vvin -q Vvin/Vvin.rename.protein.fasta --outfmt 6 --out Vvin.blastp.txt --threads 30
+
+diamond makedb --in Acom.rename.protein.fasta --db Acom
+diamond blastp --db Acom -q Acom.rename.protein.fasta --outfmt 6 --out Acom.blastp.txt --threads 30
+
+diamond makedb --in Jinf.rename.protein.fasta --db Jinf
+diamond blastp --db Jinf -q Jinf.rename.protein.fasta --outfmt 6 --out Jinf.blastp.txt --threads 30
+
+##物种间
+diamond makedb --in Acom.rename.protein.fasta --db Acom
+diamond blastp --db Acom -q Cbre.rename.protein.fasta --outfmt 6 --out Cbre.Acom.blastp.txt --threads 30
+###
+Cbre.gffscaffold001g00001       Acom.gffLG06g00743      48.8    285     81      6       137     357     221     504     4.12e-56        202 ##第一列的物种为gff1，第二列为物种的gff2。
+###
+
+
+##生成配置文件并修改conf内容
+ wgdi -d help >> Cbre.conf
+
+##点图
+wgdi -d Cbre.conf
+##生成Cbre.step1.pdf
+[dotplot]
+blast = Cbre.blastp.txt
+gff1 = Cbre.gff
+gff2 =  Cbre.gff
+lens1 = Cbre.len
+lens2 = Cbre.len
+genome1_name =  Carex_breviculmis
+genome2_name =  Carex_breviculmis
+multiple  = 2
+score = 100
+evalue = 1e-5
+repeat_number = 20
+position = order
+blast_reverse = false
+ancestor_left = none
+ancestor_top = none
+markersize = 0.5
+figsize = 10,10
+savefig = Cbre.step1.pdf
+
+#运行共线性
+wgdi -icl Cbre.conf
+##生成Cbre.icl.collinearity.txt
+[collinearity]
+gff1 = Cbre.gff
+gff2 = Cbre.gff
+lens1 = Cbre.len
+lens2 = Cbre.len
+blast = Cbre.blastp.txt
+blast_reverse = false
+multiple  = 1
+process = 8
+evalue = 1e-5
+score = 100
+grading = 50,40,25
+mg = 25,25
+pvalue = 1
+repeat_number = 10
+positon = order
+savefile = Cbre.icl.collinearity.txt
+
+#计算ks值
+wgdi -ks Cbre.conf
+##生成Cbre.ks
+[ks]
+cds_file = Cbre.rename.cds.fasta
+pep_file = Cbre.rename.protein.fasta
+align_software = muscle
+pairs_file = Cbre.icl.collinearity.txt
+ks_file = Cbre.ks
+
+#结果整合 （依赖Cbre.icl.collinearity.txt和Cbre.ks）
+wgdi -bi Cbre.conf
+##生成Cbre.block.csv
+[blockinfo]
+blast = Cbre.blastp.txt
+gff1 = Cbre.gff
+gff2 = Cbre.gff
+lens1 = Cbre.len
+lens2 = Cbre.len
+collinearity = Cbre.icl.collinearity.txt
+score = 100
+evalue = 1e-5
+repeat_number = 20
+position = order
+ks = Cbre.ks
+ks_col = ks_YN00
+savefile = Cbre.block.csv
+
+##提取
+wgdi -c Cbre.conf
+##生成Cbre.block.new.csv
+[correspondence]
+blockinfo = Cbre.block.csv
+lens1 = Cbre.len
+lens2 = Cbre.len
+tandem = false
+tandem_length = 200
+pvalue = 0.2
+lock_length = 5
+multiple  = 2
+homo = -1,1
+savefile = Cbre.block.new.csv
+
+##绘制dotplot 展示共线性块上的 Ks
+wgdi -bk Cbre.conf
+##生成Cbre.blocks.new.png
+[blockks]
+lens1 = Cbre.len
+lens2 = Cbre.len
+genome1_name = Carex_breviculmis
+genome2_name = Carex_breviculmis
+blockinfo = Cbre.block.new.csv
+pvalue = 1
+tandem = true
+tandem_length = 200
+markersize = 1
+area = -1,3
+block_length = 5
+figsize = 8,8
+savefig = Cbre.blocks.new.png
+
+##ks分布图
+wgdi -kp Cbre.conf
+##生成Cbre.kp.medain.ks
+[kspeaks]
+blockinfo = Cbre.block.new.csv
+pvalue = 0.2
+tandem = false
+block_length = 5
+ks_area = 0,10
+multiple  = 2
+homo = 0.3,1
+fontsize = 9
+area = 0,3
+figsize = 10,6.18
+savefig = Cbre.kp.png
+savefile = Cbre.kp.medain.ks
+
+
+
+##拟合参数将会用于后续的 ksfigure 模块。
+wgdi -pf pf.conf
+##生成Cbre.ks_peak_peaksfit.png以及拟合参数
+R-square: 0.09702451916365609
+The gaussian fitting curve parameters are :
+3.534434892929756  |  0.33939949288718707  |  0.4269611969337495
+
+[peaksfit]
+blockinfo = Cbre.block.new.csv
+mode = median
+bins_number = 200
+ks_area = 0,10
+fontsize = 9
+area = 0,3
+figsize = 10,6.18
+shadow = true
+savefig = Cbre.ks_peak_peaksfit.png
+
+
+##单个物种的到此结束
+##下面是多个物种
+Cbre.block.new.csv ##拟合参数 3.534434892929756  |  0.33939949288718707  |  0.4269611969337495
+vvin.block.new.csv ##拟合参数 1.718535848451611  |  1.4664829594546644  |  0.2716067658348252
+Acom.block.new.csv ##拟合参数 0.8408592432366855  |  1.630457537878788  |  0.544759663045775
+Osat.block.new.csv ##拟合参数 0.6103264341899267  |  1.55933295037338  |  0.8225000427825032
+Cbre_Osat.black.new.csv ##拟合参数 0.24162471379664008  |  1.2495490835871395  |  0.014472384745035427
+Acom_Cbre.black.new.csv ##拟合参数 1.160108228076765  |  2.0152732008068557  |  0.4755601633446666
+Clit.block.new.csv ##拟合参数 1.1049028358387791  |  2.133218500222878  |  0.4617223075822163
+Zlat.block.new.csv ##你和参数0.70569030274011375  |  1.64317712631956265  |  0.44053689315617355 
+
+
+##我们新建一个 all_ks.csv文件, 该文件的第一行为标题行，第二行以后为数据行。一共有4+3n列，其中第一列是样本信息，第2-3列对应线条的属性，后面都是拟合参数
+##注意，在终端里面编辑时，需要记住linestyle后面的逗号数量是 3n个, 其中n是最大peak数，例如拟南芥有2个peak，那么就得有6个逗号。
+##假如，我们之前用wgdi拟合过其他物种的peak，也得到了一些拟合参数，那么添加到这个文件中，例如
+
+##保存到all_ks.csv
+ ,color,linewidth,linestyle,,,,,,
+Cbre_Cbre,red,1,--,3.534434892929756,0.33939949288718707,0.4269611969337495
+Acom_Acom,yellow,1,-,0.8408592432366855,1.630457537878788,0.544759663045775
+Osat_Osat,green,1,-,0.6103264341899267,1.55933295037338,0.8225000427825032
+Acom_Cbre,blue,1,-,1.160108228076765,2.0152732008068557,0.4755601633446666
+
+##拟合多物种ks图
+wgdi -kf Cbre.conf
+##生成ks分布图（正态）
+[ksfigure]
+ksfit = all_ks.csv
+labelfontsize = 15
+legendfontsize = 15
+xlabel = none
+ylabel = none
+title = none
+area = 0,4
+figsize = 10,6.18
+savefig =  all_ks.png
+
+##到此结束
+
+
+##15-DupGen_finder
+#分析模式
+准备三个文件
+##1.目标物种的gff文件，2.目标物种的自身blast文件，3.目标物种和外群的gff文件（通过cat），4.目标物种和外群的blast文件
+##外群用水稻
+cp ../14-WGD/Cbre_Osat/*.gff .
+cp ../14-WGD/Cbre/Cbre.blastp.txt  .#2
+cp ../14-WGD/Cbre_Osat/Cbre.Osat.blastp.txt Cbre_Osat.blast #4
+
+
+awk '{print $1, $2, $3, $4}' OFS="\t" Cbre.gff >Cbre2.gff ##其实是bed4格式 #1
+awk '{print $1, $2, $3, $4}' OFS="\t" Osat.gff >Osat2.gff
+cat Cbre2.gff Osat2.gff >Cbre_Osat.gff #3
+
+##松弛模式
+DupGen_finder.pl -i /home/lx_sky6/yt/0729_Carex/15-DupGen_finder/ -t Cbre -c Osat -o /home/lx_sky6/yt/0729_Carex/15-DupGen_finder/Cbre_Osat
+
+##严格模式
+DupGen_finder-unique.pl -i /home/lx_sky6/yt/0729_Carex/15-DupGen_finder/ -t Cbre -c Osat -o /home/lx_sky6/yt/0729_Carex/15-DupGen_finder/Cbre_Osat-uniq
+
+#####属于wgd类型的扩张基因(3141)WGD
+cat Cbre.wgd.genes-unique |cut -f1 >wgd_uniq.id
+grep -wf wgd_uniq.id ../Cbre.gff |cut -d '      ' -f7 >wgd_gene.id
+##grep -wf wgd_gene.id ../../13-cafe5/cafe_ortho/Cbre_funication/all_expansion.id >Cbre_expansion_wgd.txt ##扩张和wgd的基因
+
+###属于transposed类型的扩张基因(11761)TRD
+cat Cbre.transposed.genes-unique |cut -f1 >transposed_uniq.id
+grep -wf transposed_uniq.id ../Cbre.gff |cut -d '      ' -f7 >transposed_gene.id
+##grep -wf transposed_gene.id ../../13-cafe5/cafe_ortho/Cbre_funication/all_expansion.id >Cbre_expansion_transposed.txt ## 扩张和transposed的基因
+
+###属于tandem类型的扩张基因(3826)TD
+cat Cbre.tandem.genes-unique |cut -f1 >tendem_uniq.id
+grep -f tendem_uniq.id ../Cbre.gff|cut -d '        ' -f7 >tendem_gene.id
+##grep -wf tendem_gene.id  ../../13-cafe5/cafe_ortho/Cbre_funication/all_expansion.id >Cbre_expansion_tendem.txt
+
+###属于proximal类型的扩张基因(3784)PD
+cat Cbre.proximal.genes-unique |cut -f1 >proximal_uniq.id
+grep -f proximal_uniq.id ../Cbre.gff|cut -d '        ' -f7 >proximal_gene.id
+##grep -wf proximal_gene.id  ../../13-cafe5/cafe_ortho/Cbre_funication/all_expansion.id >Cbre_expansion_proximal.txt
+
+###属于dispersed类型的扩张基因(5179)DSD
+##也被称为转座子（TE，transposable element）
+cat Cbre.dispersed.genes-unique |cut -f1 >dispersed_uniq.id
+grep -f dispersed_uniq.id ../Cbre.gff|cut -d '        ' -f7 >dispersed_gene.id
+##grep -wf dispersed_gene.id  ../../13-cafe5/cafe_ortho/Cbre_funication/all_expansion.id >Cbre_expansion_dispersed.txt
+
+##共27691(共37372基因)个基因被分为这5类，大约占74%。
+
+
+##1-kaks
+##准备目标物种改名之后的蛋白和cds,并删除id空格后面的内容
+cp ../../../14-WGD/Cbre_Osat/Cbre.rename.cds.fasta .
+cp ../../../14-WGD/Cbre_Osat/Cbre.rename.protein.fasta .
+sed -i 's/ evm.*//g' Cbre.rename.protein.fasta
+sed -i 's/ evm.*//g' Cbre.rename.cds.fasta
+```
+>Cbre.gffscaffold001g00001 evm.model.scaffold001.2 gene=evm.TU.scaffold001.2 改成>Cbre.gffscaffold001g00001
+```
+
+cat ../Cbre.wgd.pairs-unique |cut -f1,3 |sed '1d' >Cbre.wgd.homolog
+cat ../Cbre.tandem.pairs-unique |cut -f1,3 |sed '1d' >Cbre.tandem.homolog
+cat ../Cbre.transposed.pairs-unique |cut -f1,3 |sed '1d' >Cbre.transposed.homolog
+cat ../Cbre.proximal.pairs-unique |cut -f1,3 |sed '1d' >Cbre.proximal.homolog
+cat ../Cbre.dispersed.pairs-unique |cut -f1,3 |sed '1d' >Cbre.dispersed.homolog
+
+
+#!/usr/bin/bash
+export PATH=/home/lx_sky6/software/miniconda3/envs/yt/bin:$PATH
+cd /home/lx_sky6/yt/0729_Carex/15-DupGen_finder/Cbre_Osat-uniq/1-kaks
+##wgd
+ParaAT.pl -h Cbre.wgd.homolog -a Cbre.rename.protein.fasta -n Cbre.rename.cds.fasta -p proc -o align_out1 -m mafft -f axt
+##tandem
+ParaAT.pl -h Cbre.tandem.homolog -a Cbre.rename.protein.fasta -n Cbre.rename.cds.fasta -p proc -o align_out2 -m mafft -f axt
+##transposed
+ParaAT.pl -h Cbre.transposed.homolog -a Cbre.rename.protein.fasta -n Cbre.rename.cds.fasta -p proc -o align_out3 -m mafft -f axt
+##proximal
+ParaAT.pl -h Cbre.proximal.homolog -a Cbre.rename.protein.fasta -n Cbre.rename.cds.fasta -p proc -o align_out4 -m mafft -f axt
+##dispersed
+ParaAT.pl -h Cbre.dispersed.homolog -a Cbre.rename.protein.fasta -n Cbre.rename.cds.fasta -p proc -o align_out5 -m mafft -f axt
+
+cat align_out1/*.axt > Cbre.wgd_merge_align.axt
+KaKs_Calculator -i ./Cbre.wgd_merge_align.axt -o Cbre.wgd_merge_align.kaks -m YN
+cat Cbre.wgd_merge_align.kaks|cut -f 1,3,4,5|grep -v 'Sequence'|sort|uniq  >Cbre.wgd.kaks.txt
+cat Cbre.wgd.kaks.txt| tr "\t" "," |sed '1i Sequence,Ka,Ks,Ka/Ks'  >Cbre.wgd.KaKs.csv
+#添加新的列，Item用于后续合并后可视化分组
+cat Cbre.wgd.KaKs.csv|awk -F , '{print $0",""'"wgd"'"}' | sed '1d' >Cbre.wgd.KaKs.Item.csv
+
+cat align_out2/*.axt > Cbre.tandem_merge_align.axt
+KaKs_Calculator -i ./Cbre.tandem_merge_align.axt -o Cbre.tandem_merge_align.kaks -m YN
+cat Cbre.tandem_merge_align.kaks|cut -f 1,3,4,5|grep -v 'Sequence'|sort|uniq  >Cbre.tandem.kaks.txt
+cat Cbre.tandem.kaks.txt| tr "\t" "," |sed '1i Sequence,Ka,Ks,Ka/Ks'  >Cbre.tandem.KaKs.csv
+cat Cbre.tandem.KaKs.csv|awk -F , '{print $0",""'"tandem"'"}' | sed '1d' >Cbre.tandem.KaKs.Item.csv
+
+
+cat align_out3/*.axt > Cbre.transposed_merge_align.axt
+KaKs_Calculator -i ./Cbre.transposed_merge_align.axt -o Cbre.transposed_merge_align.kaks -m YN
+cat Cbre.transposed_merge_align.kaks|cut -f 1,3,4,5|grep -v 'Sequence'|sort|uniq  >Cbre.transposed.kaks.txt
+cat Cbre.transposed.kaks.txt| tr "\t" "," |sed '1i Sequence,Ka,Ks,Ka/Ks'  >Cbre.transposed.KaKs.csv
+cat Cbre.transposed.KaKs.csv|awk -F , '{print $0",""'"transposed"'"}' | sed '1d' >Cbre.transposed.KaKs.Item.csv
+
+
+cat align_out4/*.axt > Cbre.proximal_merge_align.axt
+KaKs_Calculator -i ./Cbre.proximal_merge_align.axt -o Cbre.proximal_merge_align.kaks -m YN
+cat Cbre.proximal_merge_align.kaks|cut -f 1,3,4,5|grep -v 'Sequence'|sort|uniq  >Cbre.proximal.kaks.txt
+cat Cbre.proximal.kaks.txt| tr "\t" "," |sed '1i Sequence,Ka,Ks,Ka/Ks'  >Cbre.proximal.KaKs.csv
+cat Cbre.proximal.KaKs.csv|awk -F , '{print $0",""'"proximal"'"}' | sed '1d' >Cbre.proximal.KaKs.Item.csv
+
+
+cat align_out5/*.axt > Cbre.dispersed_merge_align.axt
+KaKs_Calculator -i ./Cbre.dispersed_merge_align.axt -o Cbre.dispersed_merge_align.kaks -m YN
+cat Cbre.dispersed_merge_align.kaks|cut -f 1,3,4,5|grep -v 'Sequence'|sort|uniq  >Cbre.dispersed.kaks.txt
+cat Cbre.dispersed.kaks.txt| tr "\t" "," |sed '1i Sequence,Ka,Ks,Ka/Ks'  >Cbre.dispersed.KaKs.csv
+cat Cbre.dispersed.KaKs.csv|awk -F , '{print $0",""'"dispersed"'"}' | sed '1d' >Cbre.dispersed.KaKs.Item.csv
+
+#合并所有的KaKs输出到一个csv文件
+cat  Cbre.wgd.KaKs.Item.csv Cbre.tandem.KaKs.Item.csv  Cbre.transposed.KaKs.Item.csv Cbre.proximal.KaKs.Item.csv Cbre.dispersed.KaKs.Item.csv |sed '1i Sequence,Ka,Ks,Ka.Ks,Item' >gene_dup_KaKs.csv
+
+##可视化Ka/Ks的分布
+##sed '/99/d' gene_dup_KaKs.csv >tmp.gene_dup_KaKs.csv ##删除明显错误的值，极大值
+```
+library("ggplot2")
+data_kaks <- read.csv("tmp.gene_dup_KaKs.csv")
+data_kaks <- na.omit(data_kaks)
+p0 <- ggplot(data=data_kaks, aes(x=Item, y=Ka.Ks, fill=Item)) +
+  geom_violin(alpha=0.8,width=1)+ guides(fill=F)+xlab(' ')+ylab('Ka/Ks')+
+  geom_boxplot(alpha=0.5,width = 0.3)+
+  coord_flip()+ #颠倒xy轴
+  ylim(0,2) #设置y轴最大值
+p0
+ggsave('distribute_of_KaKs.pdf',dpi=300)
+p1 <- ggplot(data=data_kaks, aes(x=Ka,group=Item)) + 
+  geom_density(alpha=0.4,aes(color = Item))+ xlab('Ka value')+ylab('Density')+
+  labs(title = "Distribution of Ka distances", size = 1.5)+guides()
+p1
+ggsave('Distribute_of_Ka.pdf',dpi=300)
+
+p2 <- ggplot(data=data_kaks, aes(x=Ks,group=Item)) + 
+  geom_density(alpha=0.4,aes(color = Item))+xlab('Ks value')+ylab('Density')+
+  labs(title = "Distribution of Ks distances", size = 1.5)
+p2
+ggsave('Distribute_of_Ks.pdf',dpi=300)
+```
+
+##计算4DTv（脚本地址：https://github.com/JinfengChen/Scripts/blob/master/FFgenome/03.evolution/distance_kaks_4dtv/bin/calculate_4DTV_correction.pl）
+# 将多行axt文件转换成单行
+cd align_out1
+for i in `ls *.axt`;do axt2one-line.py $i ${i}.one-line;done
+ls *.axt.one-line|while read id;do calculate_4DTV_correction.pl $id >${id%%one-line}4dtv;done
+for i in `ls *.4dtv`;do awk 'NR>1{print $1"\t"$3}' $i >>Cbre.wgd.4DTv.txt;done
+sort Cbre.wgd.4DTv.txt|uniq > ../Cbre.wgd.4DTv.txt
+cat ../Cbre.wgd.4DTv.txt| tr "\t" "," |sed '1i Gene,4DTv' > ../Cbre.wgd.4DTv.csv
+
+cd ../align_out2
+for i in `ls *.axt`;do axt2one-line.py $i ${i}.one-line;done
+ls *.axt.one-line|while read id;do calculate_4DTV_correction.pl $id >${id%%one-line}4dtv;done
+for i in `ls *.4dtv`;do awk 'NR>1{print $1"\t"$3}' $i >>Cbre.tandem.4DTv.txt;done
+sort Cbre.tandem.4DTv.txt|uniq > ../Cbre.tandem.4DTv.txt
+cat ../Cbre.tandem.4DTv.txt| tr "\t" "," |sed '1i Gene,4DTv' > ../Cbre.tandem.4DTv.csv
+
+cd ../align_out3
+for i in `ls *.axt`;do axt2one-line.py $i ${i}.one-line;done
+ls *.axt.one-line|while read id;do calculate_4DTV_correction.pl $id >${id%%one-line}4dtv;done
+for i in `ls *.4dtv`;do awk 'NR>1{print $1"\t"$3}' $i >>Cbre.transposed.4DTv.txt;done
+sort Cbre.transposed.4DTv.txt|uniq > ../Cbre.transposed.4DTv.txt
+cat ../Cbre.transposed.4DTv.txt| tr "\t" "," |sed '1i Gene,4DTv' > ../Cbre.transposed.4DTv.csv
+
+cd ../align_out4
+for i in `ls *.axt`;do axt2one-line.py $i ${i}.one-line;done
+ls *.axt.one-line|while read id;do calculate_4DTV_correction.pl $id >${id%%one-line}4dtv;done
+for i in `ls *.4dtv`;do awk 'NR>1{print $1"\t"$3}' $i >>Cbre.proximal.4DTv.txt;done
+sort Cbre.proximal.4DTv.txt|uniq > ../Cbre.proximal.4DTv.txt
+cat ../Cbre.proximal.4DTv.txt| tr "\t" "," |sed '1i Gene,4DTv' > ../Cbre.proximal.4DTv.csv
+
+
+cd ../align_out5
+for i in `ls *.axt`;do axt2one-line.py $i ${i}.one-line;done
+ls *.axt.one-line|while read id;do calculate_4DTV_correction.pl $id >${id%%one-line}4dtv;done
+for i in `ls *.4dtv`;do awk 'NR>1{print $1"\t"$3}' $i >>Cbre.dispersed.4DTv.txt;done
+sort Cbre.dispersed.4DTv.txt|uniq > ../Cbre.dispersed.4DTv.txt
+cat ../Cbre.dispersed.4DTv.txt| tr "\t" "," |sed '1i Gene,4DTv' > ../Cbre.dispersed.4DTv.csv
+
+
+cd ..
+cat Cbre.wgd.4DTv.csv|awk -F , '{print $0",""'"wgd"'"}' | sed '1d' >Cbre.wgd.4DTv.Item.csv
+cat Cbre.tandem.4DTv.csv|awk -F , '{print $0",""'"tandem"'"}' | sed '1d' >Cbre.tandem.4DTv.Item.csv
+cat Cbre.transposed.4DTv.csv|awk -F , '{print $0",""'"transposed"'"}' | sed '1d' >Cbre.transposed.4DTv.Item.csv
+cat Cbre.proximal.4DTv.csv|awk -F , '{print $0",""'"proximal"'"}' | sed '1d' >Cbre.proximal.4DTv.Item.csv
+cat Cbre.dispersed.4DTv.csv|awk -F , '{print $0",""'"dispersed"'"}' | sed '1d' >Cbre.dispersed.4DTv.Item.csv
+
+cat  Cbre.wgd.4DTv.Item.csv Cbre.tandem.4DTv.Item.csv Cbre.transposed.4DTv.Item.csv Cbre.proximal.4DTv.Item.csv  Cbre.dispersed.4DTv.Item.csv  |sed '1i Gene,4DTv,Item' >gene_dup_4DTv.csv
+
+
+###可视化4DTv
+##删除0的值
+##sed 's/,0,//g' gene_dup_4DTv.csv >tmp.gene_dup_4DTv.csv
+data_4DTv <- read.csv("tmp.gene_dup_4DTv.csv")
+#删除包含NA的行
+data_4DTv <- na.omit(data_4DTv)
+p3 <- ggplot(data=data_4DTv, aes(x=X4DTv,group=Item)) + 
+  geom_density(alpha=0.4,aes(color = Item))+xlab('4DTv value')+ylab('Density')
+  #labs(title = "Distribution of 4DTv distances", size = 1.5)
+p3
+ggsave("Distribution_of_4DTv.pdf",dpi=300)
+#拼图，直接出组合图
+p4.1 <- cowplot::plot_grid(p1, p2, ncol=2, labels=c("a", "b"))  #ggplot2的函数，nrow指定2行，如果是ncol则是2列。
+p4.2<-cowplot::plot_grid(p0,p3,ncol = 2,labels = c("c","d"))
+p4<-cowplot::plot_grid(p4.1,p4.2,nrow = 2)
+p4
+ggsave("Distribution_of_Ka_Ks_Kaks_4DTv.pdf",dpi = 300)
+##@@@@@@@@@@
+
+
+##5类重复与扩张基于家族交集
+less Base_change.tab|cut -d '     ' -f1,3|grep -v '-'|grep -v '+0' >expan.og.list
+cat expan.og.list|cut -d '        ' -f1 >expan.og
+for id in $(cat expan.og); do cat ../../12-orthofinder_10species/Results_Aug29/Orthogroups/Orthogroups.txt | grep "$id" | sed "s/ /\n/g" | grep 'Cbre' >./tmp/$id.list; echo "$id $(cat $id.list|wc -l)" >>gene.number; done
+cat tmp/*.list >expan.gene.id
+
+cat tmp/*.list| sed 's/Cbre-//g' >expan.gene.id
+grep -wf wgd_gene.id expan.gene.id|wc -l ##400
+transposed_gene.id ##1464
+tendem_gene.id ##1001
+proximal_gene.id ##846
+dispersed_gene.id ##609
+
+
+
+
+##16. TE_analysis
+mkdir 16-TE_analysis && cd 16-TE_analysis
+cp ../7-repeat/2-EDTA/genome.Carex_breviculmis.fa.mod.EDTA.TEanno.sum .
+cp ../7-repeat/2-EDTA/genome.Carex_breviculmis.fa.mod.EDTA.TEanno.gff3 .
+cp ../7-repeat/2-EDTA/genome.Carex_breviculmis.fa.mod.EDTA.TElib.fa .
+grep 'LTR/unknown' genome.Carex_breviculmis.fa.mod.EDTA.TElib.fa|sed 's/>//g'|seqtk subseq genome.Carex_breviculmis.fa.mod.EDTA.TElib.fa - >>LTR_unknown.fa
+grep -v 'LTR/unknown' genome.Carex_breviculmis.fa.mod.EDTA.TElib.fa|sed 's/>//g'|seqtk subseq genome.Carex_breviculmis.fa.mod.EDTA.TElib.fa - >>LTR_known.fa
+
+python /home/lx_sky6/yt/soft/DeepTE/DeepTE.py  -i LTR_unknown.fa -sp P -m_dir /home/lx_sky6/yt/database/TEbase/Plants_model -fam LTR 1>DeepTE.log 2>&1
+##-sp P 指定物种为植物(P)
+sed 's/LTR\/unknown__ClassI_LTR_Copia/LTR\/Copia/' opt_DeepTE.fasta | sed 's/LTR\/unknown__ClassI_LTR_Gypsy/LTR\/Gypsy/'|sed 's/LTR\/unknown__ClassI_LTR/LTR\/unknown/' >LTR_unknown_DeepTE.fa
+cat LTR_known.fa LTR_unknown_DeepTE.fa >genome.Carex_breviculmis.fa.mod.EDTA.TElib.fa
+
+##再次运行EDTA注释
+##将之前运行EDTA的文件夹中的genome.Carex_breviculmis.fa.mod.EDTA.TElib.fa备份并替换掉，然后运行最后一步anno。
+EDTA.pl --genome Aly.genome.fa --step anno --overwrite 1 --anno 1
+## --step anno 只从第三步anotation进行
+##--anno 1 确定运行anotation
+## --overwrite 1 如果有anno则覆盖掉
+
+cd /home/lx_sky6/yt/0729_Carex/16-TE_analysis/Cbre_EDTA
+##拷贝重新注释的结果
+cp ../../7-repeat/2-EDTA/genome.Carex_breviculmis.fa.mod.EDTA.TEanno.gff3 .
+
+
+10      1
+(((((Sbic,Zmay)'>0.0895<0.1179',(Bdis,Osat)),((Jinf,Jeff),(Cbre,Clit))),Acom)'>0.941<1.17',Atha10)'>1.421<1.635';
+10      1
+(((((Sbic,Zmay),(Bdis,Osat))'>0.414<0.519',((Jinf,Jeff),(Cbre,Clit))'>0.656<0.88'),Acom)'>0.941<1.17',Atha10)'>1.421<1.635';
+
+(((((Sbic,Zmay),(Bdis,Osat)),((Jinf,Jeff),(Cbre,Clit))),Acom),Atha10)'>1.421<1.635';
+
+
+(((((Sbic,Zmay),(Bdis,Osat)),((Jinf,Jeff),(Cbre,Clit))),Acom),Atha10)'>1.421<1.635';
+
+##18基因家族分析
+
+##1.invertase基因家族扩张
+mkdir 1-invertase && cd 1-invertase
+ln -s /home/lx_sky6/yt/database/Pfam/1-invertase/INV_pep.txt ./INV_pep.fa
+diamond makedb --in INV_pep.fa --db INV_pep.fa
+diamond blastp -d INV_pep.fa -q ../../9-evm/5-RUN1/Cbre_protein.fasta -o matches.m8 -f 6 -p 30 --more-sensitive -e 1e-5
+awk -F "\t" '$11<1e-5' matches.m8|awk '{print $1}'|sort|uniq >Cbre_INV.id
+seqkit grep -f  Cbre_INV.id ../../9-evm/5-RUN1/Cbre_protein.fasta |sed 's/ gene=.*//g' >Cbre_INV.fa
+##共21个基因，筛选16个 （dispersed扩张3个，transposed扩张8个）
+evm.model.scaffold048.130
+evm.model.scaffold048.98
+evm.model.scaffold027.157
+evm.model.scaffold023.299
+evm.model.scaffold022.106
+evm.model.scaffold020.416
+evm.model.scaffold017.580
+evm.model.scaffold017.33
+evm.model.scaffold014.358
+evm.model.scaffold013.750
+evm.model.scaffold007.159
+evm.model.scaffold006.460
+evm.model.scaffold005.789
+evm.model.scaffold005.722
+evm.model.scaffold004.94
+evm.model.scaffold001.624
+
+
+cat /home/lx_sky6/yt/database/Pfam/1-invertase/INV_pep.txt Cbre_INV.fa|seqkit seq -w 60 >4s_INV.pep.fa ##30
+linsi --thread 8 4s_INV.pep.fa > 4s.mafft.fa
+trimal -in 4s.mafft.fa -out 4s.trim.fa -automated1
+nohup iqtree -s 4s.trim.fa  -mset LG -bb 1000 -nt 14 &
+	
+##2. SuSy基因
+ln -s /home/lx_sky6/yt/database/Pfam/2-SuSy/SuSy_pep.txt ./SuSy.pep.fa
+diamond makedb --in SuSy.pep.fa --db SuSy.pep.fa
+diamond blastp -d SuSy.pep.fa -q ../../9-evm/5-RUN1/Cbre_protein.fasta -o matches.m8 -f 6 -p 30 --more-sensitive -e 1e-5
+
+awk -F "\t" '$11<1e-5' matches.m8|awk '{print $1}'|sort|uniq  >Cbre_SuSy.id
+seqkit grep -f Cbre_SuSy.id ../../9-evm/5-RUN1/Cbre_protein.fasta |sed 's/ gene=.*//g' >Cbre_SuSy.fa
+cat /home/lx_sky6/yt/database/Pfam/2-SuSy/SuSy_pep.txt Cbre_SuSy.fa |seqkit seq -w 60 >4s_SuSy.pep.fa
+##20，筛选之后 12个 (8个通过dispersed扩张)
+evm.model.scaffold003.17
+evm.model.scaffold008.592
+evm.model.scaffold008.594
+evm.model.scaffold008.946
+evm.model.scaffold014.511
+evm.model.scaffold016.83
+evm.model.scaffold019.758
+evm.model.scaffold023.460
+evm.model.scaffold026.125
+evm.model.scaffold027.775
+evm.model.scaffold038.55
+evm.model.scaffold050.16
+
+linsi --thread 8 4s_SuSy.pep.fa > 4s.mafft.fa
+trimal -in 4s.mafft.fa -out 4s.trim.fa -automated1
+nohup iqtree -s 4s.trim.fa  -mset LG -bb 1000 -nt 30 &
+
+##3. SPS基因
+ln -s /home/lx_sky6/yt/database/Pfam/3-SPS/SPS_pep.txt ./SPS_pep.fa
+diamond makedb --in SPS_pep.fa --db SPS_pep.fa
+diamond blastp -d SPS_pep.fa -q ../../9-evm/5-RUN1/Cbre_protein.fasta -o matches.m8 -f 6 -p 30 --more-sensitive -e 1e-10
+awk -F "\t" '$11<1e-10' matches.m8|awk '{print $1}'|sort|uniq >Cbre_SPS.id
+##10个筛选之后9个 （dispersed扩张7个）
+
+seqkit grep -f Cbre_SPS.id ../../9-evm/5-RUN1/Cbre_protein.fasta |sed 's/ gene=.*//g' >Cbre_SPS.fa
+cat Cbre_SPS.fa SPS_pep.fa |seqkit seq -w 60 >4s_SPS.pep.fa
+linsi --thread 8 4s_SPS.pep.fa > 4s.mafft.fa
+trimal -in 4s.mafft.fa -out 4s.trim.fa -automated1
+nohup iqtree -s 4s.trim.fa  -mset LG -bb 1000 -nt 30 &
+
+
+
+##TPS
+hmmsearch --cut_tc --domtblout PF01397.out  PF01397.hmm ../../9-evm/5-RUN1/Cbre_protein.fasta
+hmmsearch --cut_tc --domtblout PF03936.out  PF03936.hmm ../../9-evm/5-RUN1/Cbre_protein.fasta
+grep -v "#" PF01397.out|awk '($7 + 0) < 1E-10'|cut -f1 -d  " "|sort -u  >PF01397.id
+grep -v "#" PF03936.out|awk '($7 + 0) < 1E-10'|cut -f1 -d  " "|sort -u  >PF03936.id
+
+comm -12 PF01397.id PF03936.id >>TPS_51.id
+seqkit grep -f TPS_51.id ../../9-evm/5-RUN1/Cbre_protein.fasta >TPS_51.fa
+
+
+
+##基因家族获得丢失
+
+
+
+
+##CESA:39
+AT5G44030.2_CESA4
+AT2G21770.1_CESA9
+AT2G25540.1_CESA10
+AT4G18780.1_CESA8
+AT4G32410.1_CESA1
+AT4G39350.1_CESA2
+AT5G05170.1_CESA3
+AT5G09870.1_CESA5
+AT5G17420.1_CESA7
+AT5G64740.1_CESA6
+
+diamond blastp -d  AtCesA.fa -q ../../12-orthofinder_10species/2-proteins/Cbre.faa -o matches.m8 -f 6 -p 30 --more-sensitive -e 1e-10
+awk -F "\t" '$11<1e-10' matches.m8|awk '{print $1}'|sort|uniq >blastp.id
+
+hmmsearch --cut_tc --domtblout Cellulose_synt.out Cellulose_synt.hmm ../../12-orthofinder_10species/2-proteins/Cbre.faa
+grep -v "#" Cellulose_synt.out|awk '($7 + 0) < 1E-10'|cut -f1 -d  " "|sort -u  >Cellulose_synt.id
+comm -12 blastp.id Cellulose_synt.id >CESA.id
+
+
+##Csl ##30
+AT5G03760
+AT5G22740
+AT2G35650
+AT1G23480
+AT3G56000
+AT4G16590
+AT5G16190
+AT4G13410
+AT1G24070
+AT4G07960
+AT3G07330
+AT3G28180
+AT2G24630
+AT4G31590
+AT2G32540
+AT2G32530
+AT2G32610
+AT2G32620
+AT4G15320
+AT4G15290
+AT4G23990
+AT4G24000
+AT4G24010
+AT1G55850
+AT5G16910
+AT3G03050
+AT4G38190
+AT1G02730
+AT2G33100
+AT1G32180
+
+
+seqkit grep -f Atha_Csl.id ../../12-orthofinder_10species/2-proteins/Atha10.faa >Atha_Csl.fa
+diamond blastp -d  Atha_Csl.fa -q ../../12-orthofinder_10species/2-proteins/Cbre.faa -o matches.m8 -f 6 -p 30 --more-sensitive -e 1e-10
+
+linsi --thread 30 2s_CSEA_Csl.fa > 2s.mafft.fa
+trimal -in 2s.mafft.fa -out 2s.trim.fa -automated1
+nohup iqtree -s 2s.trim.fa  -mset LG -bb 2000 -nt 40 &
+
+
+
+##趋同
+cd /home/lx_sky6/yt/0729_Carex/20-Conv
+export PATH=/home/lx_sky6/software/miniconda3/envs/yt/bin:$PATH
+##1-renamed_pep为一个文件夹，里面包含了需要比对的物种蛋白序列,名字需要改为*.aa.fas
+python batch_reciprocal_blast.py REF.fas 1-renamed_pep
+export PATH=/home/lx_sky6/software/miniconda3/envs/yt/bin:$PATH
+python2 /home/lx_sky6/yt/0310_aquatic_botany/ZDH/parsingLIST.py ./ /home/lx_sky6/yt/0729_Carex/20-Conv/2-cds
+##ortholog目录一共生成2644个ortholog.fasta
+
+##python2 /home/lx_sky6/yt/script/positive_select/singlePep2CDS.py 3-ortholog_cds/ ortholog/ ##后缀为fna
+python2 /home/lx_sky6/yt/script/positive_select/singlePep.fa2CDS.fa.py 3-ortholog_cds/ ortholog/
+##后缀为fasta
+
+cp -r ortholog ortholog_new
+sed -i 's/-.*//g' ./ortholog_new/*.fasta
+mkdir 4-Converg && cd 4-Converg
+mv ../ortholog_new/ .
+cp ~/yt/0720_GJ_genome/13-ZDH/00.Converg/convgent_1.2.py .
+
+nohup python convgent_1.2.py --path=/home/lx_sky6/yt/0729_Carex/20-Conv/4-Converg/ortholog_new --tree=/home/lx_sky6/yt/0729_Carex/20-Conv/4-Converg/tree.tre &
+```{tree.tre}
+11 1
+(((((Sbic,Zmay),((Bdis,Aspl),Osat)),((Jinf,Jeff),(Cbre,Clit))),Acom),Atha10);
+```
+
+
+##生成4个文件夹和1个文件genelist.txt
+genelist.txt ##1971基因
+01_NodeSeq
+02_Trees
+03_rate
+04_siteFreq
+
+######@@@@@@@@注意@@@@@@@@@@#########
+##注意1: 检测01_NodeSeq和02_Trees个文件中是不是有0内容的，要删除，不然会报错
+cd 01_NodeSeq
+find . -type f -empty|sed 's/.\///g'|sed 's/.nodes//g' >../empty.list ##241个
+##-rw-rw-r-- 1 lx_sky6 lx_sky6   0 Oct 13 00:40 ortholog10796.phy.ntree
+##-rw-rw-r-- 1 lx_sky6 lx_sky6   0 Oct 13 00:40 ortholog10602.phy.ntree
+for id in $(cat ../empty.list); do rm $id.nodes;done ##可以不删除，在最后要计算的list中去除就好
+
+##注意2: 由于序列差异太大，会导致保守的氨基酸位点太少，paml无法计算rate，会生成-nan，导致最后一步报错，这些-nan的基因就从testGeneList中删除。
+cd 03_rate
+for id in $(cat ../genelist.txt); do grep 'nan' $id.rat |awk -v var="$id" '{print var}' ;done
+##会得到几个结果为nan的基因名，记得把这几个和empty.list都存入remove.id中删除 ##这次没有
+################@@@@@@@@@@@##################
+最后grep -vf remove.id genelist.txt >testGeneList
+
+
+##统计
+cd ../
+mkdir 05_convCal && cd 05_convCal
+
+##准备文件(5个)
+cp /home/lx_sky6/yt/script/ZDH_convCal/convCal-master/05_convCal/JTT.mat .
+cp /home/lx_sky6/yt/script/ZDH_convCal/convCal-master/05_convCal/jtt.freq .
+cp /home/lx_sky6/yt/script/ZDH_convCal/convCal-master/05_convCal/probCal.py .
+
+准备testGeneList用于你需要计算的基因列表，我这里用的所有基因
+cp ../testGeneList.final testGeneList
+pseudoroot_mam_tree.txt包含所有节点名称和branch length(从../02_Trees中任选一颗树), 该树必须具有与“../02_Trees/”中的所有树相同的拓扑结构和节点名称
+cp ../02_Trees/ortholog10162.best.fas.phy.ntree ./pseudoroot_mam_tree.txt
+
+##/home/lx_sky6/software/miniconda3/envs/py27/bin环境
+python probCal.py testGeneList pseudoroot_mam_tree.txt 1014
+
+
+
+
+##共线性
+
+
+
+
+
+##线粒体基因组组装
+##1. mecat2组装ccs序列，得到许多contigs，利用blastn比对参考近缘物种mito，得到潜在的mito_contigs
+```
+makeblastdb -in assemble.contigs.fasta -dbtype nucl -out assemble.contigs.fasta
+blastn -query Hernandia_nymphaeifolia.fasta -db lanhuamito.contigs.fasta -evalue 1e-5 -outfmt 6 -out blastn.out
+
+cat blastn.out |cut -d '	' -f2|sort|uniq >id
+for i in $(cat id); do grep $i blastn.out |wc -l >>number; done
+paste id  number >hits.summary (选取比对上高的几个contig去geseq注释，加入选取的id存到list文件中)
+seqkit grep -f list assemble.contigs.fasta >>potentail.fa
+
+```
+##得到如下contigs
+>000170F
+>000171F
+>000173F
+>000174F
+>000178F
+>000179F
+>000168F
+>000169F
+>000172F
+
+##ragtag进行有参的contigs连接
+export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/ragtag/bin/:$PATH
+~/yt/soft/miniconda3/envs/ragtag/bin/ragtag.py
+ragtag.py correct reference.fa query.fasta -t 80 ##correct
+ragtag.py scaffold reference.fa ragtag_output/ragtag.correct.fasta -t 80 -C  ##scaffold    
+#-C会将用到的contig/scaffold连在一起放在chr0中（中间用100个N连接） 
+ragtag.py patch ./ragtag_output/ragtag.scaffold.fasta query.fasta -t 80 ##patch
+#多参考基因组的情况： 
+ragtag.py scaffold -o out_1 ref1.fasta query.fasta 
+ragtag.py scaffold -o out_2 ref2.fasta query.fasta 
+
+ragtag.py merge query.fasta out_*/*.agp  ##merge
+##得到了带有N的scaffold
+
+##3. 利用quartet进行gapfiler(可以是reads或者组装的contigs)
+export PATH=/home/lx_sky6/software/miniconda3/envs/quarTeT/bin:$PATH
+export PATH=/home/lx_sky6/software/soft/miniconda3/bin:$PATH
+python /home/lx_sky6/yt/soft/quarTeT/quartet.py  GapFiller  -d mito.fa  -g /data/0.user_data/lx_sky6/yt/Carex/Carex_SRR/Carex_cristatella/1-PB/SRR14298772.fastq -t 30 --minimapoption \'-x map-hifi\'
+##4. 环化
+
+##叶绿体组装
+000183F	1916
+000184F	2160
+000187F	2450
+000185F	4546
+
+ragtag.py correct  ../../../../ref_Carex_giraldiana.fa tmp.fa -t 20
+ragtag.py scaffold ../../../../ref_Carex_giraldiana.fa ragtag_output/ragtag.correct.fasta -t 20 -C
+ragtag.py patch ./ragtag_output/ragtag.scaffold.fasta tmp.fa -t 20
+ragtag.py scaffold -o out_1 ../../../../ref_Carex_giraldiana.fa tmp.fa
+
+ragtag.py correct  ../../../../ref_Carex_myosuroides.fa  tmp.fa -t 20
+ragtag.py scaffold ../../../../ref_Carex_myosuroides.fa  ragtag_output/ragtag.correct.fasta -t 20 -C
+ragtag.py patch ./ragtag_output/ragtag.scaffold.fasta tmp.fa -t 20
+ragtag.py scaffold -o out_2 ../../../../ref_Carex_myosuroides.fa tmp.fa
+
+
+ragtag.py correct ../../1-ref/Carex_breviculmis.fasta tmp.fa  -t 20
+ragtag.py scaffold  ../../1-ref/Carex_breviculmis.fasta ragtag_output/ragtag.correct.fasta -t 20 -C
+ragtag.py patch ./ragtag_output/ragtag.scaffold.fasta tmp.fa -t 20
+ragtag.py scaffold -o out_1  ../../1-ref/Carex_breviculmis.fasta  tmp.fa
+
+ragtag.py merge query.fasta out_*/*.agp  ##merge
+
+
+python /home/lx_sky6/yt/soft/quarTeT/quartet.py  GapFiller  -d mito.fa  -g /data/0.user_data/lx_sky6/yt/Carex/Carex_SRR/Carex_cristatella/1-PB/SRR14298772.fastq -t 30 --minimapoption \'-x map-hifi\'
+
+
+
+
+##gmcloser软件进行gapfree
+##export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/gmcloser/bin/:$PATH
+conda install gmcloser
+
+export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/gmcloser/bin/:$PATH
+cd /home/lx_sky6/yt/0729_Carex/3-cp/Carex_scoparia/Getorganelle/729/gmcloser
+
+gmcloser -t cp.fa -q /data/0.user_data/lx_sky6/yt/Carex/Carex_SRR/Carex_scoparia/1-PB/percent0.1.fq -r /data/0.user_data/lx_sky6/yt/Carex/Carex_scoparia_NGS/SRR14298747_1.fastq /data/0.user_data/lx_sky6/yt/Carex/Carex_scoparia_NGS/SRR14298747_2.fastq  -l 250 -i 400 -d 40 -it 3 -c -n 40 -p hifi_fill_outfile
+
+
+
+
+##tgsgapcloser进行gapfree
+##需要注意的是，所有的TGS reads输入文件，只能是fasta格式，fastq会导致程序崩溃。
+conda install -c bioconda tgsgapcloser minimap2 racon
+cd /home/lx_sky6/yt/0729_Carex/3-cp/Carex_cristatella/Getorganelle/729/tgsgapcloser
+export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/tgsgapcloser/bin/:$PATH
+
+tgsgapcloser --scaff cp.fa --reads  --output hifi_fill_outfile --minmap_arg '-x asm20'  --racon /home/lx_sky6/yt/soft/miniconda3/envs/tgsgapcloser/bin/racon --tgstype pb
+
+
+
+
+##gsat
+export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/GetOrganelle/bin/:$PATH
+下载莎草科线粒体的基因及基因组
+##1. 比对（bowtie2）提取比对上的reads
+bowtie2-build Cyperaceae_mt.fa Cyperaceae_mt.fa
+bowtie2 -p 30 --local -x Cyperaceae_mt.fa -1 /data/0.user_data/lx_sky6/yt/wutou/survey/Sample8_clean_R1.fq.gz -2 /data/0.user_data/lx_sky6/yt/wutou/survey/Sample8_clean_R2.fq.gz -S Mito.sam
+/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools sort -@ 20 Mito.sam -O bam -o Mito.sorted.bam
+/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools index Mito.sorted.bam
+##提取比对上的reads
+/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools view -b -h -F 4 Mito.sorted.bam > mapped.bam
+bamToFastq -i mapped.bam -fq mapped.bam.R1.fastq -fq2 mapped.bam.R2.fastq
+
+##step1. 利用短reads
+/home/lx_sky6/yt/soft/GSAT-main/bin/gsat graphShort -conf example.conf
+
+##首先是选取一部分数据，因为总的数据量很大
+cat /data/0.user_data/lx_sky6/yt/wutou/REVIO/84071_230511_001/m84071_230511_001.fasta | seqkit sample -p 0.2 -s 1234 -o hici.long.reads.fa
+##fq.gz则用zcat,否则用cat
+
+##step2. 利用长reads
+/home/lx_sky6/yt/soft/GSAT-main/bin/gsat graphLong -conf example.conf
+
+##step3.
+/home/lx_sky6/yt/soft/GSAT-main/bin/gsat graphSimplification -conf example.conf
+
+##step4.
+/home/lx_sky6/yt/soft/GSAT-main/bin/gsat graphCorrection -conf example.conf

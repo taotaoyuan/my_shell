@@ -1,0 +1,166 @@
+###
+https://github.com/Kinggerm/PersonalUtilities/blob/
+https://github.com/bpucker/script_collection/tree/master 好多小脚本
+###
+
+
+cd /home/lx_sky6/SRR23515670
+export PATH=/home/lx_sky6/software/miniconda3/bin/$PATH
+
+/home/lx_sky6/yt/soft/GCE/gce-1.0.2/kmerfreq -k 17 -t 40  -p Carex -w 0 reads.list
+less Carex.kmer.freq.stat | grep "#Kmer indivdual number"
+#Kmer indivdual number: 27421081578
+
+less Carex.kmer.freq.stat | perl -ne 'next if(/^#/ || /^\s/); print; ' | awk '{print $1"\t"$2}' > Carex.kmer.freq.stat.2colum
+
+##纯合
+/home/lx_sky6/yt/soft/GCE/gce-1.0.2/gce -f Carex.kmer.freq.stat.2colum -g 27421081578 > gce.table  2>gce.log
+
+```
+For P(x):
+Possible peaks including: 55	136	195	252	299	602	697	866	904	923	1117	1178	1251	1428
+the unique peak is 55
+For F(x):
+Possible peaks including: 57	142	200	603	697	866	904	923	1178	1251	1428
+the unique peak is 57
+
+Final estimation table:
+raw_peak	effective_kmer_species	effective_kmer_individuals	coverage_depth	genome_size	a[1]	b[1]
+55	232888229	26861825280	55.9135	4.80418e+08	0.789331	0.38506
+
+Discrete mode estimation finished!
+```
+##杂合模式
+/home/lx_sky6/yt/soft/GCE/gce-1.0.2/gce -f Carex.kmer.freq.stat.2colum -g 27421081578 -H 1 -c 57 > gce2.table 2>gce2.log
+
+genocome = effective_kmer_individuals/coverage_depth
+=26868646075/55.8995
+=480659864.13116395
+
+
+for f in *.sra
+do
+nohup fastq-dump --split-3 $f &
+done
+
+
+
+
+
+
+
+##线粒体
+
+Carex scoparia
+SRR14298771(Nanopore)
+SRR14298762(RNA)
+SRR14298747		 (NGS组装叶绿体)
+
+ Carex cristatella
+SRR14298772	 （Nanopore）
+SRR14298767	 (RNA)
+SRR14298749	 （NGS组装叶绿体）
+
+
+Carex parvula
+SRR16960953	
+SRR16960954	
+SRR16960955	
+SRR16960956	
+SRR16960957	
+SRR16960958	
+SRR16960961	 (以上为PACBIO_SMRT)
+SRR10431016	 （RNA）
+SRR16960972 (NGS组装叶绿体)
+
+Carex littledalei
+SRR9056893
+SRR9056894
+SRR9056895
+SRR9056896
+SRR9056899	 (以上为PACBIO_SMRT)
+SRR8906496 (RNA)
+
+SRR9056897 (NGS 组装校准)
+SRR9056898(NGS 组装校准)
+
+
+Carex kokanica
+SRR16961287	
+SRR16961288	
+SRR16961289
+SRR16961290
+SRR16961291
+SRR16961292	
+SRR16961295	(以上为PACBIO_SMRT)
+SRR10431014	(RNA)
+SRR16961293	 (NGS组装校准)
+
+Carex myosuroides
+SRR20480255 (ccs)
+SRR20480254	(RNA)
+（呜ngs）
+prefetch -- option - file SRR_Acc_List.txt -O /data/0.user_data/lx_sky6/yt/Carex/Carex_SRR
+
+
+
+##
+Juncus inflexus
+SRR14298751 (Nanopore)
+ERR2040769(RNA)
+SRR14298758 (3代rna)
+SRR14298745 (NGS组装叶绿体)
+
+Juncus effusus
+线粒体和叶绿体都存在
+
+
+##线粒体组装
+##0. canu (结果差)
+
+##1. nextdenovo组装Nanopore (结果差)
+export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/nextdenovo/bin/:$PATH
+
+##2. wtdbg2
+export  PATH=/home/lx_sky6/yt/soft/miniconda3/envs/wtdbg2/bin/:$PATH
+wtdbg2 -t 120 -x ccs -g 2g -o wtdbg /data/0.user_data/lx_sky6/yt/DDM_ccs/BMK230614-BL070-01P0002/all.ccs.fastq.gz
+
+
+
+
+##3. flye
+export PATH=/home/lx_sky6/software/miniconda3/envs/yt/bin:$PATH
+flye --pacbio-raw 93_96.fastq  -g 1.5m --out-dir flye_ressembly_results --threads 60
+
+##4. minimap2 +miniasm
+cd /home/lx_sky6/yt/0729_Carex/2-mito/Carex_parvula/minimap_miniasm
+export PATH=/home/lx_sky6/software/miniconda3/envs/yt/bin:$PATH
+
+/home/lx_sky6/software/miniconda3/envs/yt/bin/minimap2 -t 60 -ax ava-pb /home/lx_sky6/yt/0729_Carex/2-mito/Carex_parvula/55_58.fastq /home/lx_sky6/yt/0729_Carex/2-mito/Carex_parvula/55_58.fastq >pb.paf
+gzip pb.paf
+
+export PATH=/home/lx_sky6/software/miniconda3/bin/:$PATH
+miniasm -f /home/lx_sky6/yt/0729_Carex/2-mito/Carex_parvula/55_58.fastq pb.paf.gz >PBmin.gfa
+
+awk '/^S/{print ">"$2"\n"$3}' PBmin.gfa|seqkit seq >PBmin.IT0.fasta
+
+##5. smartdenovo （PacBio and Oxford Nanopore (ONT) data）
+export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/smartdenovo/bin/:$PATH
+smartdenovo.pl -c 1 -t 60 -p smartdenovo ont.clean.fq.gz >smartdenovo.mak
+make -f smartdenovo.mak
+gunzip smartdenovo.fa.gz
+
+
+##6 . unicycler二三代混装
+export PATH=//home/lx_sky6/yt/soft/miniconda3/envs/unicycler/bin/:$PATH
+
+
+##叶绿体组装
+##1. Getorganelle
+cd /home/lx_sky6/yt/0729_Carex/3-cp/Carex_cristatella
+export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/GetOrganelle/bin/:$PATH
+get_organelle_from_reads.py  -1 /data/0.user_data/lx_sky6/yt/Carex/Carex_cristatella_NGS/SRR14298749_1.fastq -2  /data/0.user_data/lx_sky6/yt/Carex/Carex_cristatella_NGS/SRR14298749_2.fastq  -o  729 -R 15 -k 21,45,65,85,105 -F embplant_pt
+
+##
+
+

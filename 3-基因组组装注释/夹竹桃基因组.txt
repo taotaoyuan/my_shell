@@ -1,0 +1,222 @@
+
+
+#export PATH=/home/lx_sky6/software/miniconda3/envs/rna_fmj/bin/:$PATH
+cd /home/lx_sky6/yt/0328_Nerium_oleander/RNA
+#cat pop |while read  sp fq1 fq2; do fastp --in1 $sp/$fq1  --in2 $sp/$fq2  --out1 $sp.$fq1 --out2 $sp.$fq2 -h fastp.html -j --json fastp.json --thread 10;done
+
+
+#export PATH=/home/lx_sky6/software/miniconda3/bin/:$PATH
+
+#hisat2-build -p 20 Nerium_oleander_A_genome.fasta  genome
+#hisat2-build -p 20 Nerium_oleander_B_genome.fasta  genomeB
+
+for id in $(cat trim.list); do
+    hisat2 -x genomeB -p 20 \
+        -1 "${id}_1.fq.gz" \
+        -2 "${id}_2.fq.gz" | \
+    /home/lx_sky6/software/miniconda3/envs/yt/bin/samtools sort \
+        -m 10G -@ 10 -o "${id}.bam"
+done
+
+for id in $(cat trim.list); do /home/lx_sky6/software/miniconda3/envs/yt/bin/samtools  flagstat $id.bam > $id.Bstat;done
+
+export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/rna/bin/:$PATH
+
+for i in `ls *.bam`
+do
+i=${i%.bam}
+featureCounts -T 20 -p -t transcript -g transcript_id -a Nol_B_braker.gtf -o ${i}.count ${i}.bam
+done
+
+##获得每个组织的bam
+```
+samtools view -H CPF1_R1_CE.sort.bam | grep '@RG'
+```
+发现bam文件中没有RG信息，因此通过picard修改BAM文件的Read Group。因此通过picard修改BAM文件的Read Group。
+```
+java -Xmx4g -XX:ParallelGCThreads=4  -jar  /home/lx_sky6/yt/soft/picard.jar AddOrReplaceReadGroups  -I flower.1.bam -O flower.flower.1.bam --RGID flower.1 --RGLB lib1  --RGPL illumina --RGPU unit1 --RGSM flower.1 --VALIDATION_STRINGENCY LENIENT
+```
+
+##gatk call snp
+samtools index flower.1.bam
+samtools faidx Nerium_oleander_A_genome.fasta
+gatk CreateSequenceDictionary -R Nerium_oleander_A_genome.fasta -O Nerium_oleander_A_genome.dict
+
+gatk --java-options "-Xmx10g -Djava.io.tmpdir=./tmp" HaplotypeCaller -R Nerium_oleander_A_genome.fasta -I flower.1.AddOrReplaceReadGroups.bam  -ERC GVCF -O flower.1.AddOrReplaceReadGroups.g.vcf.gz
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+samtools index flower.1.bam
+python /home/lx_sky6/yt/script/maize-main/apps/ase.py  bam2bed flower.1.bam flower.1.bed ##ChrA
+python /home/lx_sky6/yt/script/maize-main/apps/ase.py  bam2bed flower.1.B.bam flower.1.B.bed  ##ChrB
+
+
+
+sort -k1,1 -k2,2n flower.1.bed -o flower.1.sort.bed  ##ChrA
+sort -k1,1 -k2,2n flower.1.B.bed -o flower.1.B.sort.bed  ##ChrB
+
+
+bedtools intersect -wa -wb -a flower.1.sort.bed -b flower.1.B.sort.bed > 04.ovlp.bed
+
+sort -k4,4 -k1,1 -k2,2n 04.ovlp.bed > 05.sorted.bed
+
+
+python /home/lx_sky6/yt/script/maize-main/apps/ase.py bed_prep 05.sorted.bed 06.tsv 06.bed
+sort -k1,1 -k2,2n 06.bed -o 06.sorted.bed
+
+bedtools intersect -wa -wb -a genes.bed -b 06.sorted.bed > 07.bed
+
+
+python /home/lx_sky6/yt/script/maize-main/apps/ase.py bed_summarise 06.tsv 07.bed 10.tsv
+
+
+
+##我的想法，做同源染色体等位基因差异表达
+
+A染色体注释了之后，用liftoff映射B染色体
+然后去做差异表达
+
+
+
+
+
+
+A/B基因组的等位基因差异表达
+out of 20321 with nonzero total read count
+adjusted p-value < 0.1
+LFC > 0 (up)       : 214, 1.05%
+LFC < 0 (down)     : 192, 0.95%
+outliers [1]       : 0, 0%
+low counts [2]     : 0, 0%
+(mean count < 0)
+[1] see 'cooksCutoff' argument of ?results
+[2] see 'independentFiltering' argument of ?results
+
+
+ChrB 基因组的不同组装RNA表达
+#GP
+out of 18737 with nonzero total read count
+adjusted p-value < 0.1
+LFC > 0 (up)       : 7614, 41%
+LFC < 0 (down)     : 7292, 39%
+outliers [1]       : 0, 0%
+low counts [2]     : 0, 0%
+(mean count < 0)
+[1] see 'cooksCutoff' argument of ?results
+[2] see 'independentFiltering' argument of ?results
+#GY
+out of 18898 with nonzero total read count
+adjusted p-value < 0.1
+LFC > 0 (up)       : 7851, 42%
+LFC < 0 (down)     : 7666, 41%
+outliers [1]       : 0, 0%
+low counts [2]     : 0, 0%
+(mean count < 0)
+[1] see 'cooksCutoff' argument of ?results
+[2] see 'independentFiltering' argument of ?results
+
+#GH
+out of 19354 with nonzero total read count
+adjusted p-value < 0.1
+LFC > 0 (up)       : 7737, 40%
+LFC < 0 (down)     : 7148, 37%
+outliers [1]       : 0, 0%
+low counts [2]     : 0, 0%
+(mean count < 0)
+[1] see 'cooksCutoff' argument of ?results
+[2] see 'independentFiltering' argument of ?results
+
+##PH
+out of 18035 with nonzero total read count
+adjusted p-value < 0.1
+LFC > 0 (up)       : 7611, 42%
+LFC < 0 (down)     : 7316, 41%
+outliers [1]       : 0, 0%
+low counts [2]     : 0, 0%
+(mean count < 1)
+[1] see 'cooksCutoff' argument of ?results
+[2] see 'independentFiltering' argument of ?results
+
+#PY
+out of 19227 with nonzero total read count
+adjusted p-value < 0.1
+LFC > 0 (up)       : 6214, 32%
+LFC < 0 (down)     : 6298, 33%
+outliers [1]       : 0, 0%
+low counts [2]     : 0, 0%
+(mean count < 0)
+[1] see 'cooksCutoff' argument of ?results
+[2] see 'independentFiltering' argument of ?results
+
+##YH
+out of 19374 with nonzero total read count
+adjusted p-value < 0.1
+LFC > 0 (up)       : 7819, 40%
+LFC < 0 (down)     : 7359, 38%
+outliers [1]       : 0, 0%
+low counts [2]     : 0, 0%
+(mean count < 0)
+[1] see 'cooksCutoff' argument of ?results
+[2] see 'independentFiltering' argument of ?results
+
+
+
+##AB_H
+out of 15843 with nonzero total read count
+adjusted p-value < 0.1
+LFC > 0 (up)       : 0, 0%
+LFC < 0 (down)     : 14, 0.05%
+outliers [1]       : 0, 0%
+low counts [2]     : 0, 0%
+(mean count < 3)
+[1] see 'cooksCutoff' argument of ?results
+[2] see 'independentFiltering' argument of ?results
+
+#AB_P
+out of 17345 with nonzero total read count
+adjusted p-value < 0.1
+LFC > 0 (up)       : 0, 0%
+LFC < 0 (down)     : 16, 0.053%
+outliers [1]       : 0, 0%
+low counts [2]     : 0, 0%
+(mean count < 1)
+[1] see 'cooksCutoff' argument of ?results
+[2] see 'independentFiltering' argument of ?results
+
+##AB_Y
+out of 18747 with nonzero total read count
+adjusted p-value < 0.1
+LFC > 0 (up)       : 0, 0%
+LFC < 0 (down)     : 6, 0.02%
+outliers [1]       : 0, 0%
+low counts [2]     : 0, 0%
+(mean count < 0)
+[1] see 'cooksCutoff' argument of ?results
+[2] see 'independentFiltering' argument of ?results
+
+##AB_G
+out of 14736 with nonzero total read count
+adjusted p-value < 0.1
+LFC > 0 (up)       : 0, 0%
+LFC < 0 (down)     : 6, 0.02%
+outliers [1]       : 0, 0%
+low counts [2]     : 0, 0%
+(mean count < 19)
+[1] see 'cooksCutoff' argument of ?results
+[2] see 'independentFiltering' argument of ?results

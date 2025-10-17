@@ -1,0 +1,127 @@
+##前提是已经获得了pasa和genewise的结果
+(export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/pasa/bin:$PATH环境)
+ln -s ../../genome.Androsace_tapete.fa ./genome.fa
+# 对pasa.gff3中添加基因的完整性信息
+GFF3Clear --gene_prefix pasa --genome genome.fa ../../2-pasa/Fart_clf_trinity.sqlite.assemblies.fasta.transdecoder.genome.gff3 > pasa.gff3
+
+# 整合PASA和genewise的基因预测结果 (需要转录本预测结果GFF3文件第9列含有Integrity信息)
+paraCombineGeneModels /dev/null pasa.gff3 ../../3-genewise/genewise.gff3 /dev/null
+
+# 提取完好的基因模型
+geneModels2AugusutsTrainingInput --cpu 20 --min_evalue 1e-9 --min_identity 0.7 --min_coverage_ratio 0.7 --min_cds_num 1 --min_cds_length 450 --min_cds_exon_ratio 0.4 --keep_ratio_for_excluding_too_long_gene 0.99 --out_prefix ati combine.1.gff3 genome.fa
+
+# 提取完好的基因模型
+geneModels2AugusutsTrainingInput --cpu 20 --min_evalue 1e-9 --min_identity 0.7 --min_coverage_ratio 0.7 --min_cds_num 1 --min_cds_length 450 --min_cds_exon_ratio 0.4 --keep_ratio_for_excluding_too_long_gene 0.99 --out_prefix ati combine.1.gff3 genome.fa
+# ati.filter1.gff3是去冗余后的基因模型；ati.filter2.gff3是完整的基因模型。这些基因模型可以用于其它 ab initio 基因预测软件的 HMM trainning。
+
+# 手动分步运行
+# 将 GFF3 文件转换为 GeneBank 格式
+/home/lx_sky6/yt/micromamba/envs/braker3/bin/gff2gbSmallDNA.pl ati.filter2.gff3 genome.fa 500 genes.raw.gb
+
+### 去除错误的基因
+cd /home/lx_sky6/yt/0720_DDM_genome/9-braker3/6-augustus/1-train
+##export PATH=/home/lx_sky6/yt/micromamba/envs/braker3/bin/:$PATH
+
+##这条命令会在AUGUSTUS_CONFIG_PATH指定的位置建立一系列文件和文件夹
+new_species.pl --AUGUSTUS_CONFIG_PATH=/home/lx_sky6/yt/micromamba/envs/braker3/config/ --species=for_bad_genes_removing
+
+##train
+mkdir augustus
+etraining --AUGUSTUS_CONFIG_PATH=/home/lx_sky6/yt/micromamba/envs/braker3/config/ --species=for_bad_genes_removing --stopCodonExcludedFromCDS=false ../genes.raw.gb 2> train.err
+cat train.err | perl -pe 's/.*in sequence (\S+): .*/$1/' > badgenes.lst
+/home/lx_sky6/yt/micromamba/envs/braker3/bin/filterGenes.pl badgenes.lst ../genes.raw.gb > genes.gb
+##3783
+##3608
+
+/home/lx_sky6/yt/micromamba/envs/braker3/bin/randomSplit.pl genes.gb 300
+## 300个基因用于test，3308个基因train
+/home/lx_sky6/yt/micromamba/envs/braker3/bin/new_species.pl --AUGUSTUS_CONFIG_PATH=/home/lx_sky6/yt/micromamba/envs/braker3/config/  --species=Fart
+##第一次训练
+/home/lx_sky6/yt/micromamba/envs/braker3/bin/etraining --AUGUSTUS_CONFIG_PATH=/home/lx_sky6/yt/micromamba/envs/braker3/config/  --species=Fart genes.gb.train > train.out
+perl -e 'open IN, "train.out"; while (<IN>) { $tag = $1 if m/tag:.*\((.*)\)/; $taa = $1 if m/taa:.*\((.*)\)/; $tga = $1 if m/tga:.*\((.*)\)/; } while (<>) { s#/Constant/amberprob.*#/Constant/amberprob                   $tag#; s#/Constant/ochreprob.*#/Constant/ochreprob                   $taa#; s#/Constant/opalprob.*#/Constant/opalprob                    $tga#; print }' /home/lx_sky6/yt/micromamba/envs/braker3/config/species/Fart/Fart_parameters.cfg > 11
+cp 11 /home/lx_sky6/yt/micromamba/envs/braker3/config/species/Fart/Fart_parameters.cfg
+
+##注意
+##stopCodonExcludedFromCDS false # make this 'true' if the CDS does not include the stop codon (training and prediction) ##这个参数有人建议打开有人建议不打开，看自己
+
+augustus --AUGUSTUS_CONFIG_PATH=/home/lx_sky6/yt/micromamba/envs/braker3/config/ --species=Fart  genes.gb.test | tee firsttest.out
+##grep -A 22 Evaluation firsttest.out ##查看第一次Trainning的效果
+```
+---------------------------------------------\
+                 | sensitivity | specificity |
+---------------------------------------------|
+nucleotide level |       0.966 |        0.73 |
+---------------------------------------------/
+
+----------------------------------------------------------------------------------------------------------\
+           |  #pred |  #anno |      |    FP = false pos. |    FN = false neg. |             |             |
+           | total/ | total/ |   TP |--------------------|--------------------| sensitivity | specificity |
+           | unique | unique |      | part | ovlp | wrng | part | ovlp | wrng |             |             |
+----------------------------------------------------------------------------------------------------------|
+           |        |        |      |                725 |                285 |             |             |
+exon level |   1837 |   1397 | 1112 | ------------------ | ------------------ |       0.796 |       0.605 |
+           |   1837 |   1397 |      |  203 |    7 |  515 |  204 |    9 |   72 |             |             |
+----------------------------------------------------------------------------------------------------------/
+
+----------------------------------------------------------------------------\
+transcript | #pred | #anno |   TP |   FP |   FN | sensitivity | specificity |
+----------------------------------------------------------------------------|
+gene level |   498 |   300 |  154 |  344 |  146 |       0.513 |       0.309 |
+```
+
+# 使用optimize_augustus.pl进行循环training找最优参数
+# genes.gb.train中包含3308个基因模型。对其再次进行分割，取其中 3008 个基因模型用于对HMM模型参数进行优化时的准确性检测，剩下300个仅加入到training的过程中。本次优化过程如下：对某一个参数进行优化的时候，将300个基因模型随机分成10份，每份的基因模型数目为30个；取其中8份的基因模型和240个基因模型用于etraining，再使用剩下的2份基因模型进行准确性检测；总共有16份数据，这10份数据并行化运行，得到10个准确性检测值，取其均值用于参数的优化。
+# 因此，为了能更准确快速的进行HMM参数文件优化，则需要注意两点：（1）根据计算资源确定并行数。当然，并行数越大，则准确性检测的值更准确。（2）用于准确性检测的基因模型数目。该数目除以并行数的值不要大于100，否则，每次准确性检测耗时会很长。当然，用于准确性检测的基因模型数目除以并行数的值越大，则准确性检测的值更准确。这个需要在准确性和耗时中权衡该值，推荐50-100。
+# 若用于training的基因模型数目很多，比如有4500个；同时计算资源达80线程。则可以设置：先将4500个基因模型分成200和4300个，其中200个用于参数文件的准确性检测；然后再将4300个分成300和4000个，在优化参数过程中，设置并行化数80，这4000个基因模型用于training和准确性检测（并行化的每个线程中随机从4000个基因中取50个用于准确性检测），而这300个仅用于training。
+
+randomSplit.pl genes.gb.train 300
+ln -s genes.gb.train.test training.gb.onlytrain
+
+##继续加rounds (如果range from 40 to 60 percent不在这范围，而是很低，比如0.2左右)
+optimize_augustus.pl --AUGUSTUS_CONFIG_PATH=/home/lx_sky6/yt/micromamba/envs/braker3/config/ --species=Fart --rounds=5 --cpus=10 --kfold=10 --onlytrain=training.gb.onlytrain genes.gb.train.train > optimize.out 2> /dev/null
+##1124完成到这里
+
+# 第二次training
+etraining --AUGUSTUS_CONFIG_PATH=/home/lx_sky6/yt/micromamba/envs/braker3/config/  --species=Fart genes.gb.train
+augustus --AUGUSTUS_CONFIG_PATH=/home/lx_sky6/yt/micromamba/envs/braker3/config/  --species=Fart  genes.gb.test | tee secondtest.out
+```
+                 | sensitivity | specificity |
+---------------------------------------------|
+nucleotide level |       0.968 |       0.733 |
+---------------------------------------------/
+
+----------------------------------------------------------------------------------------------------------\
+           |  #pred |  #anno |      |    FP = false pos. |    FN = false neg. |             |             |
+           | total/ | total/ |   TP |--------------------|--------------------| sensitivity | specificity |
+           | unique | unique |      | part | ovlp | wrng | part | ovlp | wrng |             |             |
+----------------------------------------------------------------------------------------------------------|
+           |        |        |      |                739 |                282 |             |             |
+exon level |   1854 |   1397 | 1115 | ------------------ | ------------------ |       0.798 |       0.601 |
+           |   1854 |   1397 |      |  203 |    6 |  530 |  205 |    7 |   70 |             |             |
+----------------------------------------------------------------------------------------------------------/
+
+----------------------------------------------------------------------------\
+transcript | #pred | #anno |   TP |   FP |   FN | sensitivity | specificity |
+----------------------------------------------------------------------------|
+gene level |   490 |   300 |  154 |  336 |  146 |       0.513 |       0.314 |
+```
+cd ..
+
+
+### 使用 RNA-seq 数据制作 hints 文件
+cd ~/yt/0720_DDM_genome/7-genome_stastics/RNA_map
+/home/lx_sky6/yt/micromamba/envs/braker3/bin/bam2hints --intronsonly --in=hebin.rna.bam --out=hints.gff
+
+cd ~/yt/0720_DDM_genome/9-braker3/6-augustus/augustus
+cp /home/lx_sky6/yt/0720_DDM_genome/7-genome_stastics/RNA_map/hints.gff .
+ln -s ../../../genome.Androsace_tapete.fa ./genome.fasta
+
+##注意，之前的augustus是用的mirmanba下的braker做的，这时候需要拷贝mircmanba环境下的species目录里面的Androsace_tapete到py_36环境下的species里面
+##在export PATH=/home/lx_sky6/software/miniconda3/envs/py_36/bin/:$PATH环境下运行
+##(node5)
+nohup augustus_para_with_hints.pl genome.fa ./hints.gff Androsace_tapete 30 > augustus.out & ##由于挂后台的，cp nohup.out augustus.out
+/home/lx_sky6/software/miniconda3/envs/augustus/bin/join_aug_pred.pl <augustus.out > augustus.gff3
+perl -p -i -e 's/\ttranscript\t/\tmRNA\t/' augustus.gff3
+gff3_clear.pl --prefix aug augustus.gff3 > aa
+perl -e 'while (<>) { if (m/\tCDS\t/) { print; s/CDS/exon/g; print; } else { print } }' aa > augustus.gff3
+rm aa

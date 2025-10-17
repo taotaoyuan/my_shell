@@ -1,0 +1,79 @@
+seqkit stat SpeciesTreeAlignment.fa
+1233323
+ python2 /home/lx_sky6/software/CAFE5/tutorial/prep_r8s.py -i input.tree -o r8s_ctl_file.txt -s  1233311 -p 'R.sacra,R.wallichiana' -c '3.1133'
+ 
+ /home/lx_sky6/yt/soft/r8s1.81/src/r8s  -b -f r8s_ctl_file.txt > r8s_tmp.txt
+ tail -n 1 r8s_tmp.txt | cut -c 16- > r8s_ultrametric.txt
+ ((((R.sacra:6.875400,R.wallichiana:6.875400)craana:1.280851,R.crenulata:8.156251):0.034755,S.album:8.191006):0.376592,K.fedtschenkoi:8.567598);
+ ##记得把树里面的校准点去掉
+ ((((R.sacra:6.875400,R.wallichiana:6.875400):1.280851,R.crenulata:8.156251):0.034755,S.album:8.191006):0.376592,K.fedtschenkoi:8.567598);
+ 
+ ## seqkit提取物种树比对的氨基酸序列数目
+seqkit stat MultipleSequenceAlignments/SpeciesTreeAlignment.fa 
+file                                                format  type     num_seqs     sum_len    min_len    avg_len    max_len
+MultipleSequenceAlignments/SpeciesTreeAlignment.fa  FASTA   Protein        14  31,629,122  2,259,223  2,259,223  2,259,223
+## 看下脚本参数
+python ../01.script/cafetutorial_prep_r8s.py --help
+#######################==脚本参数==###############################################################################
+optional arguments:
+  -h, --help            show this help message and exit
+  -i INPUT_FILE, --input-file INPUT_FILE
+                        full path to .txt file containing tree in NEWICK            ## 树文件NEWICK格式
+                        format
+  -o OUTPUT_FILE, --output-file OUTPUT_FILE
+                        full path to file to be written (r8s input file)            ## 输出文件位置
+  -s SITES_N, --sites-n SITES_N
+                        number of sites in alignment used to estimate species   ## 序列比对文件中序列长度
+                        tree
+  -p SPP_PAIRS, --pairs-species SPP_PAIRS                                                                           ## 哪一对物种作为校准时间点物种（拉丁文名字）
+  -c CAL_POINTS, --calibration-points CAL_POINTS                                                            ## 校准时间点（MYA）
+#######################==脚本参数==###############################################################################
+## 执行脚本，注意这里校准物种的编号要和你放在工作目录中蛋白序列的名字一致
+python ../01.script/cafetutorial_prep_r8s.py -i SpeciesTree_rooted.txt -o ../03.r8s_file/r8s_ctl_file.txt -s 2259223 -p 'B.ceiba,G.raimondii' -c '33'
+## 查看准备好的r8s准备文件
+cat r8s_ctl_file.txt
+#######################==r8s准备文件内容==###############################################################################
+#NEXUS
+begin trees;
+tree nj_tree = [&R] <这里是物种树的文件>
+End;
+begin rates;
+blformat nsites=2259223 lengths=persite ultrametric=no;                                     # 这里是你刚才输入的nsites
+collapse;
+mrca ibadii B.ceiba G.raimondii;                                                                                    # 这里是校准物种
+fixage taxon=ibadii age=24;                                                                                             #   注意这个ibadii，是你校准物种后3个字符合起来的，标记为校准分叉节点。
+divtime method=pl algorithm=tn cvStart=0 cvInc=0.5 cvNum=8 crossv=yes;
+describe plot=chronogram;
+describe plot=tree_description;
+#######################==r8s准备文件内容==###############################################################################
+````
+
+cat ../Orthogroups/Orthogroups.GeneCount.tsv | sed "s/^/\t/g" | sed "1s/\tOrthogroup/Description\tID/" | cut -d " " -f 1-7 > data.txt
+/home/lx_sky6/yt/soft/CAFExp-master/bin/cafexp -i data.txt -t input.tree.txt -p -k 3 -o gamma
+/home/lx_sky6/yt/soft/CAFExp-master/bin/cafexp -i data.txt -t input.tree.txt -p -o base
+
+##0.015396207156634
+
+/home/lx_sky6/software/CAFE-4.2.1/bin/cafe
+load -i data.txt -p 0.05 -t 16 -l log.txt -r 1000
+tree ((((R.sacra:45.773300,R.wallichiana:45.773300)craana:8.527329,R.crenulata:54.300629):0.231382,S.album:54.532011):2.507177,K.fedtschenkoi:57.039188)
+lambda -s -t ((((1,1)1,1)1,1)1,1)
+lambda -l 0.015396207156634
+report report.lambda
+
+python /home/lx_sky6/yt/soft/cafe_script/Fulton_python_scripts/cafetutorial_report_analysis.py -i report.lambda.cafe -o summary_lambda\
+
+python /home/lx_sky6/yt/soft/cafe_script/Fulton_python_scripts/cafetutorial_draw_tree.py -i summary_lambda_node.txt -t '((((R.sacra:6.8754,R.wallichiana:6.8754):0.073,R.crenulata:7.9821):0.1421,S.album:33.1943):0.1742,K.fedtschenkoi:45.7733)' -d '((((R.sacra<0>,R.wallichiana<2>)<1>,R.crenulata<4>)<3>,S.album<6>)<5>,K.fedtschenkoi<8>)<7>' -o tree_rapid.pdf -y Rapid
+
+####没有Bio模块(python=2.7)以及from StringIO import StringIO
+pip2.7 install biopython==1.76(conda2.7环境安装)
+
+cat ../summary_lambda_fams.txt |grep 'R.wallichiana'|sed "s/,/\n/g" |grep '+'| cut -d "[" -f 1 >R.wallichiana.expansion.list
+
+
+
+for id in $(cat R.wallichiana.expansion.list)
+	do
+		cat /home/lx_sky6/yxl/zangyaohongjingtian/analysis/phylogeny/orthfinder5/data/OrthoFinder/Results_Nov01/Orthogroups/Orthogroups.txt | grep "$id"| sed "s/ /\n/g"|grep 'xy' > $id.list
+		echo "$id	$(cat $id.list | wc -l)" >> gene.number
+	done

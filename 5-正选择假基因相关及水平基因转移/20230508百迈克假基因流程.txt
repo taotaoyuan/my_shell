@@ -1,0 +1,53 @@
+step 1 begin
+creat the formatdb
+mask gene region:perl /share/nas1/yangp/00.piplines/Annotation_v1.5/04.pseudogene-prediction/repeatMasker_gene.pl -g /share/nas1/pengzw/project/AU936/04.annotation/Results/02.gene_prediction/04.EVM/3.Result/3.Update/EVM.final.gene.gff3 -fa  /share/nas1/pengzw/project/AU936/02.assemble/01.hifiasm/Web_Report/Up_load/02.assemble/asm_l2/l2.n4.p_ctg.fa -o  /share/nas1/pengzw/project/AU936/04.annotation/Results/04.pseudogene_prediction/mask_gene_genome.fa
+ln -s /share/nas1/pengzw/project/AU936/04.annotation/Results/04.pseudogene_prediction/mask_gene_genome.fa mask_gene_genome.fa
+formatdb -i mask_gene_genome.fa -p F -v 16000
+XDFORMAT 3.0PE-AB [2009-10-30] [linux26-x64-I32LPF64 2009-11-17T18:52:34]
+Start:  2022-06-23T20:49:05
+XDF Output Database:  mask_gene_genome.fa
+ Alphabet:  NCBI2na.1
+Input: "mask_gene_genome.fa"
+ No. of sequences (letters) written:  115  (497,564,392)
+ Longest sequence written (in database):  49,203,380  (49,203,380)
+ Edit Alphabet:  WUStLna.1
+ Sequences edited for ambiguity codes:  71
+ No. of edits (total length) written:  31,372  (118,884,217)
+Total cpu time:  3.19u 0.30s 3.49t   Elapsed:  00:00:04
+End:  2022-06-23T20:49:09
+mkdir: cannot create directory ‘/share/nas1/pengzw/project/AU936/04.annotation/Results/04.pseudogene_prediction/SSR/’: File exists
+awk 'NR==FNR{a[$1]=$2}NR>FNR{if ($1 in a)print $1 "	"a[$1]/$2}'  SSR/TE.length EVM.final.gene.gff3.cds.fai |awk '$2>0.9'  | cu -f 1 > del.id
+
+step 2 begin
+convert the pep format 
+perl /share/nas1/yangp/00.piplines/Annotation_v1.5/04.pseudogene-prediction/cut_fa_file_to_dir.pl -mRNA /share/nas1/pengzw/project/AU936/04.annotation/Results/04.pseudogene_prediction/pep_temp/A.convert.pep  -cut 100  -od /share/nas1/pengzw/project/AU936/04.annotation/Results/04.pseudogene_prediction/1.geneBlastA/temp.A
+step 3 begin
+perl /share/nas1/yangp/00.piplines/Annotation_v1.5/04.pseudogene-prediction/genblast_qsub.v3.pl -q pacbio.q -i /share/nas1/pengzw/project/AU936/04.annotation/Results/04.pseudogene_prediction/1.geneBlastA/temp.A/split.list -fa /share/nas1/pengzw/project/AU936/04.annotation/Results/04.pseudogene_prediction/1.geneBlastA/mask_gene_genome.fa -k Pch -distance 100000 -od /share/nas1/pengzw/project/AU936/04.annotation/Results/04.pseudogene_prediction/1.geneBlastA/temp.A
+
+Program stopped because the reqsub cycle number has reached 3
+step 4 begin
+perl /share/nas1/yangp/00.piplines/Annotation_v1.5/04.pseudogene-prediction/Deal_GeneBlastA_scoreArr.pl -i /share/nas1/pengzw/project/AU936/04.annotation/Results/04.pseudogene_prediction/1.geneBlastA/temp.A/Pch.total.blastHSP.out -k Pch.A -od /share/nas1/pengzw/project/AU936/04.annotation/Results/04.pseudogene_prediction/1.geneBlastA -threshold_cov 80 -threshold_sim 80  -one_cov 50 -one_sim  50 -acc_dis_cov 5 -acc_dis_sim 5 -cov_weight 1 -sim_weight 1
+No such file or directory at /share/nas1/yangp/00.piplines/Annotation_v1.5/04.pseudogene-prediction/Deal_GeneBlastA_scoreArr.pl line 48.
+step 5 begin
+perl /share/nas1/yangp/00.piplines/Annotation_v1.5/04.pseudogene-prediction/select_pep.pl -o Pch  -od  /share/nas1/pengzw/project/AU936/04.annotation/Results/04.pseudogene_prediction/1.geneBlastA  -i /share/nas1/pengzw/project/AU936/04.annotation/Results/04.pseudogene_prediction/1.geneBlastA/Pch.A.bmk.solar.res   
+No such file or directory at /share/nas1/yangp/00.piplines/Annotation_v1.5/04.pseudogene-prediction/select_pep.pl line 52.
+step 6 begin
+perl /share/nas1/yangp/00.piplines/Annotation_v1.5/04.pseudogene-prediction/Extract_scaf_pep.pl -mysolar /share/nas1/pengzw/project/AU936/04.annotation/Results/04.pseudogene_prediction/1.geneBlastA/Pch.Merge.pep.bmk.solar.res  -scaf /share/nas1/pengzw/project/AU936/04.annotation/Results/04.pseudogene_prediction/mask_gene_genome.fa -k Pch -extend 1000 -od /share/nas1/pengzw/project/AU936/04.annotation/Results/04.pseudogene_prediction/2.genewise   -pep  /share/nas1/pengzw/project/AU936/04.annotation/Results/04.pseudogene_prediction/pep_temp/A.convert.pep  
+No such file or directory at /share/nas1/yangp/00.piplines/Annotation_v1.5/04.pseudogene-prediction/Extract_scaf_pep.pl line 70.
+step 7 begin
+perl /share/nas1/yangp/00.piplines/Annotation_v1.5/04.pseudogene-prediction/homology_prediction_for_genewise.V.0.2.pl -q pacbio.q -pep /share/nas1/pengzw/project/AU936/04.annotation/Results/04.pseudogene_prediction/2.genewise/extract.homo.pep -gene /share/nas1/pengzw/project/AU936/04.annotation/Results/04.pseudogene_prediction/2.genewise/extract.homo.seq
+cat: /share/nas1/pengzw/project/AU936/04.annotation/Results/04.pseudogene_prediction/2.genewise/new_pep_gene_Analysis_mRNA_pep_Indentity/single.1/gene.single.*.genewise.out: No such file or directory
+step 8 begin
+perl /share/nas1/yangp/00.piplines/Annotation_v1.5/04.pseudogene-prediction/extract_pseudogene.V.0.2.pl -i1 /share/nas1/pengzw/project/AU936/04.annotation/Results/04.pseudogene_prediction/2.genewise/all_genewise.out -i2 /share/nas1/pengzw/project/AU936/04.annotation/Results/04.pseudogene_prediction/2.genewise/extract.homo.pep  -o /share/nas1/pengzw/project/AU936/04.annotation/Results/04.pseudogene_prediction/all_genewise.out.gff  -Identity 0.95   -cover 0.95
+Use of uninitialized value $pseudogene_num in print at /share/nas1/yangp/00.piplines/Annotation_v1.5/04.pseudogene-prediction/extract_pseudogene.V.0.2.pl line 343.
+step 9 begin
+perl /share/nas1/yangp/00.piplines/Annotation_v1.5/04.pseudogene-prediction/produce_gff.pl   -i /share/nas1/pengzw/project/AU936/04.annotation/Results/04.pseudogene_prediction/all_genewise.out.gff -id /share/nas1/pengzw/project/AU936/04.annotation/Results/04.pseudogene_prediction/pep_temp/newID_Vs_originalID -VS /share/nas1/pengzw/project/AU936/04.annotation/Results/04.pseudogene_prediction/mask_gene_genome.fa.contigVsScaffold.id -key Pch  -o /share/nas1/pengzw/project/AU936/04.annotation/Results/04.pseudogene_prediction/PseuGene.gff3 -fa /share/nas1/pengzw/project/AU936/04.annotation/Results/04.pseudogene_prediction/mask_gene_genome.fa.real
+Use of uninitialized value $len in division (/) at /share/nas1/yangp/00.piplines/Annotation_v1.5/04.pseudogene-prediction/produce_gff.pl line 150.
+Illegal division by zero at /share/nas1/yangp/00.piplines/Annotation_v1.5/04.pseudogene-prediction/produce_gff.pl line 150.
+
+
+
+
+
+##以上用到了sge集群，因此step7改为genewise跑（例子）
+/share/nas2/genome/biosoft/wise/2.4.1/src/bin/genewise  -both  -pseudo   /share/nas1/pengzw/project/AU936/04.annotation/Results/04.pseudogene_prediction/2.genewise/new_pep_gene_Analysis_mRNA_pep_Indentity/single.3/pep.single.A002538@Scaffold10@13108852@13111541@F  /share/nas1/pengzw/project/AU936/04.annotation/Results/04.pseudogene_prediction/2.genewise/new_pep_gene_Analysis_mRNA_pep_Indentity/single.3/gene.single.A002538@Scaffold10@13108852@13111541@F 

@@ -1,0 +1,878 @@
+##1. genocome survey
+GCE
+cd /home/lx_sky6/yt/0720_GJ_genome/0-survey
+##k-mer频数统计
+/home/lx_sky6/yt/soft/GCE/gce-1.0.2/kmerfreq -k 17 -t 40  -p GJ -w 0 reads.list
+##获取k-mer总数
+less GJ.kmer.freq.stat | grep "#Kmer indivdual number"
+#Kmer indivdual number: 21891721204
+##获取k-mer深度分布表
+less GJ.kmer.freq.stat | perl -ne 'next if(/^#/ || /^\s/); print; ' | awk '{print $1"\t"$2}' > GJ.kmer.freq.stat.2colum
+
+##对于不能判断纯合还是杂合的数据，可以先运行纯合模式，获得初始峰值(raw_peak)，即k-mer的期望深度，用作-c参数。然后再用-c参数和-H 1参数运行杂合模式。最后比较两种模式的结果，从而判断哪种更适用当前数据。
+##纯合模式
+/home/lx_sky6/yt/soft/GCE/gce-1.0.2/gce -f GJ.kmer.freq.stat.2colum -g 21891721204 > gce.table  2>gce.log
+
+```{log}
+Possible peaks including: 19	46	118	213	329	453	543	564	632	768	892	1106	1123	1138	1160	1250	1370	1402
+the unique peak is 46
+For F(x):
+Possible peaks including: 50	126	176	228	453	499	543	564	632	768	815	892	1106	1123	1138	1160	1236	1250	1370	1402
+the unique peak is 50
+
+Final estimation table:
+raw_peak	effective_kmer_species	effective_kmer_individuals	coverage_depth	genome_size	a[1]	b[1]
+46	176318614	20266265658	46.7154	4.33824e+08	0.803016	0.368076
+
+Discrete mode estimation finished!
+```
+
+##杂合模式
+/home/lx_sky6/yt/soft/GCE/gce-1.0.2/gce -f GJ.kmer.freq.stat.2colum -g 21891721204 -H 1 -c 50 > gce2.table 2>gce2.log
+```
+max peak is unique peak!
+for hybrid: a[1/2]=0.276254 a1=0.421156
+kmer-species heterozygous ratio is about 0.160264
+for hybrid: b[1/2]=0.0988809 b1=0.224359
+kmer-individual heterozygous ratio is about 0.052012
+
+Final estimation table:
+raw_peak	effective_kmer_species	effective_kmer_individuals	coverage_depth	genome_size	a[1/2]	a[1]	b[1/2]	b[1]
+38	183709992	20377413483	44.9873	4.52959e+08	0.276254	0.421156	0.0988809	0.224359
+
+Discrete mode estimation finished!
+```
+
+genocome = effective_kmer_individuals/coverage_depth
+=20377413483/44.9873
+=452Mb
+
+杂合率== a[1/2] / （ 2- a[1/2] ) 
+=0.276254/(2-0.276254)
+=0.16026375115591276
+
+重复序列的含量 = 1 - b[1/2] - b[1] 
+=1-0.0988809-0.224359
+=0.6767601000000001
+
+##倍性分析 jellyfish+Smudgeplot
+export PATH=/home/lx_sky6/.conda/envs/kmc_smudgeplot/bin/:$PATH
+cd /home/lx_sky6/yt/0720_GJ_genome/0-survey/2-Smudgeplot
+ln -s ../1-jellyfish/GJccs_reads.histo .
+ln -s ../1-jellyfish/GJccs_21mer_out .
+
+export PATH=/home/lx_sky6/.conda/envs/kmc_smudgeplot/bin/:$PATH
+L=$(smudgeplot.py cutoff GJccs_reads.histo L)
+U=$(smudgeplot.py cutoff GJccs_reads.histo U)
+echo $L $U
+jellyfish dump -c -L $L -U $U GJccs_21mer_out | smudgeplot.py hetkmers -o kmer_pairs
+
+smudgeplot.py plot kmer_pairs_coverages_2.tsv -o my_genome
+
+
+
+
+#1. Genome assemble
+##解压，mecat2等软件不支持压缩文件
+gunzip -c BMK230614-BL070-01P0001.ccs.fastq.gz >BMK230614-BL070-01P0001.ccs.fastq
+
+##hifiasm
+hifiasm -t 120 BMK230614-BL070-01P0001.ccs.fastq ##单hifi数据
+hifiasm -t 120  --h1 /data/0.user_data/lx_sky6/yt/GJ_hic/Unknown_BL070-06H0001_good_1.fq.gz --h2 /data/0.user_data/lx_sky6/yt/GJ_hic/Unknown_BL070-06H0001_good_2.fq.gz  /data/0.user_data/lx_sky6/yt/GJ_ccs/BMK230614-BL070-01P0001/cell/BMK230614-BL070-01P0001.ccs.fastq.gz ##hifi加hic数据
+awk '/^S/ {print ">"$2"\n"$3}' hifiasm.asm.hic.p_ctg.gfa|seqkit seq -w 60  >genome.fa
+##初步组装结果为508Mb
+##busco (这里面安装了bbtools)
+export PATH=/home/lx_sky6/software/miniconda3/envs/busco5/bin/:$PATH
+
+cd /home/lx_sky6/yt/0720_GJ_genome/1-hifiasm/1-run
+
+/home/lx_sky6/software/miniconda3/envs/busco5/bin/busco -m geno --in /home/lx_sky6/yt/0720_GJ_genome/1-hifiasm/1-run/GJ.hifi_assembled.fasta -o viridiplantae_based --offline -l /home/lx_sky6/yxl/zangyaohongjingtian/annotation/xy/braker/busco_downloads/viridiplantae_odb10 --cpu 40
+
+        C:99.1%[S:90.6%,D:8.5%],F:0.7%,M:0.2%,n:425
+        421     Complete BUSCOs (C)
+        385     Complete and single-copy BUSCOs (S)
+        36      Complete and duplicated BUSCOs (D)
+        3       Fragmented BUSCOs (F)
+        1       Missing BUSCOs (M)
+        425     Total BUSCO groups searched
+
+
+##mecat2
+##mecat2(export PATH=/home/lx_sky6/yt/soft/MECAT2/Linux-amd64/bin/:$PATH) ##再生成文件夹不删除情况下可以续跑
+export PATH=/home/lx_sky6/software/miniconda3/bin:$PATH
+##第一步：下载安装
+##第二步：生成conf文件
+/home/lx_sky6/yt/soft/MECAT2/Linux-amd64/bin/mecat.pl config mecat2.conf
+##修改conf的内容
+##第三步: 原始数据纠错(hifi可做可不做)
+##mecat.pl correct mecat2.conf
+##第四步: 对纠错后的reads进行组装
+mecat.pl assemble mecat2.conf
+
+##多个测序数据的话可以存到一个list中
+$ cat read_list.txt
+/share/home/chuanlex/xiaochuanle/data/testdata/tomato/20161027_Spenn_001_001_all.fastq
+/share/home/chuanlex/xiaochuanle/data/testdata/tomato/20161101_Spenn_002_002_all.fastq
+
+##haslr
+cd /home/lx_sky6/yt/0720_GJ_genome/1-haslr
+export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/haslr/bin:$PATH
+
+haslr.py -t 60 -o GJ_0724  -g 0.3g  -l /data/0.user_data/lx_sky6/yt/GJ_ccs/BMK230614-BL070-01P0001/cell/BMK230614-BL070-01P0001.ccs.fastq  -x pacbio  --cov-lr 40  -s /data/0.user_data/lx_sky6/yt/GJ/Unknown_BI025-01R0001_good_1.fq.gz /data/0.user_data/lx_sky6/yt/GJ/Unknown_BI025-01R0001_good_2.fq.gz
+
+##flye
+cd /home/lx_sky6/yt/0720_GJ_genome/1-flye
+export PATH=/home/lx_sky6/software/miniconda3/envs/yt/bin:$PATH
+
+flye --pacbio-hifi /data/0.user_data/lx_sky6/yt/GJ_ccs/BMK230614-BL070-01P0001/cell/BMK230614-BL070-01P0001.ccs.fastq -i 2  --out-dir flye_ressembly_results --threads 60
+
+
+
+##2. polish (选用hifiasm的结果)
+cd /home/lx_sky6/yt/0720_GJ_genome/2-polish
+
+##pilon利用二代polish(3选1)
+mkdir 1-pilon
+export PATH=/home/lx_sky6/software/miniconda3/bin:$PATH
+bwa index GJ.hifi_assembled.fasta
+bwa mem -t 60 GJ.hifi_assembled.fasta /data/0.user_data/lx_sky6/yt/GJ/Unknown_BI025-01R0001_good_1.fq.gz /data/0.user_data/lx_sky6/yt/GJ/Unknown_BI025-01R0001_good_2.fq.gz  |/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools sort -m 10G -@ 8 >final_polished.bam
+/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools/samtools index final_polished.bam
+##samtools tview final_polished.bam pilon.bak.fasta
+/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools/samtools depth final_polished.bam >final_polished_depth.txt
+
+/home/lx_sky6/software/miniconda3/bin/pilon --genome GJ.hifi_assembled.fasta --frags final_polished.bam  --fix all --output pilon
+
+
+##nextpolish2同时利用hifi和二代数据polish(3选1)
+mkdir 2-nextpolish (nextpolish2:同时使用三代和二代数据)
+export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/nextpolish/bin/:$PATH
+cd /home/lx_sky6/yt/0720_GJ_genome/2-polish/2-nextpolish
+ln -s ../../1-hifiasm/1-run/GJ.hifi_assembled.fasta .
+
+##Prepare HiFi mapping file
+/home/lx_sky6/software/miniconda3/envs/yt/bin/minimap2 -ax map-hifi GJ.hifi_assembled.fasta /data/0.user_data/lx_sky6/yt/GJ_ccs/BMK230614-BL070-01P0001/cell/BMK230614-BL070-01P0001.ccs.fastq.gz -t 120 |/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools sort -m 10G -@ 8 >hifi.map.sort.bam
+/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools index hifi.map.sort.bam
+
+##Prepare k-mer dataset files (yak).
+/home/lx_sky6/yt/soft/miniconda3/envs/nextpolish/bin/yak count -o k21.yak -k 21 -b 37 <(zcat /data/0.user_data/lx_sky6/yt/GJ/Unknown_BI025-01R0001_good_1.fq.gz) <(zcat /data/0.user_data/lx_sky6/yt/GJ/Unknown_BI025-01R0001_good_2.fq.gz)
+/home/lx_sky6/yt/soft/miniconda3/envs/nextpolish/bin/yak count -o k31.yak -k 31 -b 37 <(zcat /data/0.user_data/lx_sky6/yt/GJ/Unknown_BI025-01R0001_good_1.fq.gz) <(zcat /data/0.user_data/lx_sky6/yt/GJ/Unknown_BI025-01R0001_good_2.fq.gz)
+
+##运行nextpolish2
+nextPolish2 -r -t 5 hifi.map.sort.bam GJ.hifi_assembled.fasta k21.yak k31.yak > asm.np2.fa
+
+
+##nextpolish利用二代数据至少抛光2次 (3选1)
+export PATH=/home/lx_sky6/software/miniconda3/envs/nextpolish/bin/:$PATH
+/home/lx_sky6/software/miniconda3/envs/yt/bin/minimap2 -ax map-hifi GJ.hifi_assembled.fasta /data/0.user_data/lx_sky6/yt/GJ/Unknown_BI025-01R0001_good_1.fq.gz /data/0.user_data/lx_sky6/yt/GJ/Unknown_BI025-01R0001_good_2.fq.gz -t 120 |/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools sort -m 10G -@ 8 >map1.illumina.bam
+
+/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools faidx GJ.hifi_assembled.fasta
+nextpolish -g GJ.hifi_assembled.fasta -t 1 -s map1.illumina.bam -p 110 > hifiasm.sgspolish1.fa
+
+/home/lx_sky6/software/miniconda3/envs/yt/bin/minimap2 -ax map-hifi hifiasm.sgspolish1.fa /data/0.user_data/lx_sky6/yt/GJ/Unknown_BI025-01R0001_good_1.fq.gz /data/0.user_data/lx_sky6/yt/GJ/Unknown_BI025-01R0001_good_2.fq.gz -t 120 |/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools sort -m 10G -@ 8 >map2.illumina.bam
+
+/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools faidx hifiasm.sgspolish1.fa
+nextpolish -g GJ.hifi_assembled.fasta -t 1 -s map1.illumina.bam -p 110 > hifiasm.sgspolish2.fa
+
+
+
+
+##3. 去杂合
+##3.1 Purge_Dups
+#reduce heterozygous regions with 3 rounds of Purge_Dups
+export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/purge_dups/bin/:$PATH
+cd 3-purge_dups/
+cat ../2-polish/2-nextpolish/asm.np2.fa| seqkit seq -m 4999 > contigs.filter5k.fasta
+/home/lx_sky6/software/miniconda3/envs/yt/bin/minimap2 -ax map-hifi contigs.filter5k.fasta /data/0.user_data/lx_sky6/yt/GJ_ccs/BMK230614-BL070-01P0001/cell/BMK230614-BL070-01P0001.ccs.fastq.gz -t 120| pigz -c -p 110 > pacbio.paf.gz
+
+/home/lx_sky6/yt/soft/miniconda3/envs/purge_dups/bin/pbcstat pacbio.paf.gz 
+/home/lx_sky6/yt/soft/miniconda3/envs/purge_dups/bin/calcuts PB.stat > cutoffs 2> calcults.log
+
+/home/lx_sky6/yt/soft/miniconda3/envs/purge_dups/bin/split_fa contigs.filter5k.fasta  >asm.split
+minimap2 -xasm5 -DP -t 60 asm.split asm.split | pigz -c -p 60 > asm.split.self.paf.gz
+/home/lx_sky6/yt/soft/purge_dups/bin/purge_dups -2 -a 50 -f 0.9 -l 5000 -T cutoffs -c PB.base.cov asm.split.self.paf.gz > dups.bed 2> purge_dups.log
+
+/home/lx_sky6/yt/soft/purge_dups/bin/get_seqs dups.bed contigs.filter5k.fasta
+
+        C:96.9%[S:89.4%,D:7.5%],F:0.9%,M:2.2%,n:425
+        412     Complete BUSCOs (C)
+        380     Complete and single-copy BUSCOs (S)
+        32      Complete and duplicated BUSCOs (D)
+        4       Fragmented BUSCOs (F)
+        9       Missing BUSCOs (M)
+        425     Total BUSCO groups searched
+
+
+
+##3.2  purge_haplotigs
+cd /home/lx_sky6/yt/0720_GJ_genome/3-purge_haplotigs
+export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/py2/bin:$PATH
+
+/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools faidx  asm.np2.fa
+/home/lx_sky6/software/miniconda3/envs/yt/bin/minimap2 -ax map-hifi -t 60 asm.np2.fa /data/0.user_data/lx_sky6/yt/GJ_ccs/BMK230614-BL070-01P0001/cell/BMK230614-BL070-01P0001.ccs.fastq.gz |/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools view -bS -@ 60 |/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools sort -@ 40 >pacbio.bam
+
+/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools index pacbio.bam -@ 40
+
+purge_haplotigs hist -b pacbio.bam -g asm.np2.fa  -t 60 ##(cutoffs:11 32 110) (12 33 100) (12 33 105)
+
+purge_haplotigs cov -i pacbio.bam.gencov -o coverage_stats.csv -l 11 -m 32 -h 110 -j 80 -s 80
+purge_haplotigs purge -g asm.np2.fa -c coverage_stats.csv -b pacbio.bam -t 60  -a 70 -d
+##busco评估 (332041558)  n=178
+##        C:96.0%[S:89.9%,D:6.1%],F:0.9%,M:3.1%,n:425
+
+
+##调整参数
+purge_haplotigs cov -i pacbio.bam.gencov -o coverage_stats.csv -l 12 -m 33 -h 100 -j 80 -s 80
+purge_haplotigs purge -g asm.np2.fa -c coverage_stats.csv -b pacbio.bam -t 60  -a 70 -d
+##busco评估 (378277195) n= 237
+##      C:98.8%[S:90.6%,D:8.2%],F:0.7%,M:0.5%,n:425
+
+##调整参数
+cd /home/lx_sky6/yt/0720_GJ_genome/3-purge_haplotigs/12_33_100_75_80
+purge_haplotigs cov -i pacbio.bam.gencov -o coverage_stats.csv -l 12 -m 33 -h 100 -j 75 -s 80
+purge_haplotigs purge -g asm.np2.fa -c coverage_stats.csv -b pacbio.bam -t 60  -a 70 -d
+##busco评估 (372296343) n=203
+##    C:98.9%[S:91.1%,D:7.8%],F:0.7%,M:0.4%,n:425
+
+
+##调整参数
+purge_haplotigs cov -i pacbio.bam.gencov -o coverage_stats.csv -l 12 -m 33 -h 100 -j 65 -s 80
+purge_haplotigs purge -g asm.np2.fa -c coverage_stats.csv -b pacbio.bam -t 60  -a 70 -d
+##busco评估 (370050594) n= 171
+### C:98.9%[S:91.1%,D:7.8%],F:0.7%,M:0.4%,n:425
+
+##调整参数
+purge_haplotigs cov -i pacbio.bam.gencov -o coverage_stats.csv -l 12 -m 33 -h 100 -j 65 -s 70
+purge_haplotigs purge -g asm.np2.fa -c coverage_stats.csv -b pacbio.bam -t 60  -a 70 -d
+##busco评估 (370148285) n=174
+## C:98.9%[S:91.1%,D:7.8%],F:0.7%,M:0.4%,n:425
+
+##调整参数
+purge_haplotigs cov -i pacbio.bam.gencov -o coverage_stats.csv -l 12 -m 33 -h 100 -j 60 -s 60
+purge_haplotigs purge -g asm.np2.fa -c coverage_stats.csv -b pacbio.bam -t 60  -a 70 -d
+##busco评估（368975453）n=170
+##.    C:98.8%[S:91.3%,D:7.5%],F:0.7%,M:0.5%,n:425
+
+##调整参数
+purge_haplotigs cov -i ../pacbio.bam.gencov -o coverage_stats.csv -l 12 -m 33 -h 100 -j 60 -s 60
+purge_haplotigs purge -g ../asm.np2.fa -c coverage_stats.csv -b ../pacbio.bam -t 60  -a 65 -d
+## busco评估(368863521) n=170
+## C:98.8%[S:91.3%,D:7.5%],F:0.7%,M:0.5%,n:425
+
+
+##调整参数
+purge_haplotigs cov -i ../pacbio.bam.gencov -o coverage_stats.csv -l 12 -m 33 -h 100 -j 60 -s 60
+purge_haplotigs purge -g ../asm.np2.fa -c coverage_stats.csv -b ../pacbio.bam -t 60  -a 60 -d
+## busco评估(364191353) n=169
+##C:98.6%[S:91.1%,D:7.5%],F:0.7%,M:0.7%,n:425
+
+
+##调整参数
+purge_haplotigs cov -i ../pacbio.bam.gencov -o coverage_stats.csv -l 12 -m 33 -h 105 -j 60 -s 60
+purge_haplotigs purge -g ../asm.np2.fa -c coverage_stats.csv -b ../pacbio.bam -t 60  -a 70 -d
+## busco评估(369100736) n=173
+## C:98.8%[S:91.3%,D:7.5%],F:0.7%,M:0.5%,n:425
+
+
+##The results of purge_haplotigs is better than Purge_Dups
+##其中-l 12 -m 33 -h 100 -j 60 -s 60  -a 70 的结果最好
+
+
+
+
+
+
+## 4. #Nextpolish polishing
+export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/nextpolish/bin/:$PATH
+cd /home/lx_sky6/yt/0720_GJ_genome/4-nextpolish
+ln -s /home/lx_sky6/yt/0720_GJ_genome/3-purge_haplotigs/12_33_100_60_60_70/curated.fasta ./curated.fasta  ##修改
+
+##Prepare HiFi mapping file
+/home/lx_sky6/software/miniconda3/envs/yt/bin/minimap2 -ax map-hifi curated.fasta /data/0.user_data/lx_sky6/yt/GJ_ccs/BMK230614-BL070-01P0001/cell/BMK230614-BL070-01P0001.ccs.fastq.gz -t 120 |/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools sort -m 10G -@ 8 >hifi.map.sort.bam
+/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools index hifi.map.sort.bam
+
+##Prepare k-mer dataset files (yak).
+/home/lx_sky6/yt/soft/miniconda3/envs/nextpolish/bin/yak count -o k17.yak -k 17 -b 37 <(zcat /data/0.user_data/lx_sky6/yt/GJ/Unknown_BI025-01R0001_good_1.fq.gz) <(zcat /data/0.user_data/lx_sky6/yt/GJ/Unknown_BI025-01R0001_good_2.fq.gz)
+/home/lx_sky6/yt/soft/miniconda3/envs/nextpolish/bin/yak count -o k21.yak -k 21 -b 37 <(zcat /data/0.user_data/lx_sky6/yt/GJ/Unknown_BI025-01R0001_good_1.fq.gz) <(zcat /data/0.user_data/lx_sky6/yt/GJ/Unknown_BI025-01R0001_good_2.fq.gz)
+/home/lx_sky6/yt/soft/miniconda3/envs/nextpolish/bin/yak count -o k31.yak -k 31 -b 37 <(zcat /data/0.user_data/lx_sky6/yt/GJ/Unknown_BI025-01R0001_good_1.fq.gz) <(zcat /data/0.user_data/lx_sky6/yt/GJ/Unknown_BI025-01R0001_good_2.fq.gz)
+/home/lx_sky6/yt/soft/miniconda3/envs/nextpolish/bin/yak count -o k35.yak -k 35 -b 37 <(zcat /data/0.user_data/lx_sky6/yt/GJ/Unknown_BI025-01R0001_good_1.fq.gz) <(zcat /data/0.user_data/lx_sky6/yt/GJ/Unknown_BI025-01R0001_good_2.fq.gz)
+
+##运行nextpolish2
+nextPolish2 -r -t 60 hifi.map.sort.bam GJ.hifi_assembled.fasta k17.yak k21.yak k31.yak k35.yak > asm.np2.fa
+
+
+
+##5. hic挂载
+cd 5-chromosome2/juicer
+mkdir fastq 1-genome 2-restriction_sites
+cd fastq
+ln -s ../../../5-chromosome/juicer/fastq/Unknown_BL070-06H0001_good_R1.fastq.gz .
+ln -s ../../../5-chromosome/juicer/fastq/Unknown_BL070-06H0001_good_R2.fastq.gz .
+
+cd 1-genome
+cat ../../../4-nextpolish2/asm.np2.fa |seqkit seq -s -w 0 | sed -r 's/[Nn]+/\n/g'| cat -n | seqkit tab2fx | seqkit replace -p '.+' -r "Contig{nr}" --nr-width 5 | seqkit seq -m 5000 >genome.fa
+
+export PATH=/home/lx_sky6/software/miniconda3/bin:$PATH
+bwa index genome.fa
+
+cd 2-restriction_sites
+python /home/lx_sky6/software/juicer-1.6/misc/generate_site_positions.py HindIII hic ../1-genome/genome.fa
+awk 'BEGIN{OFS="\t"}{print $1, $NF}' hic_HindIII.txt > hic.chrom.sizes
+
+cd juicer
+bash /home/lx_sky6/software/juicer-1.6/scripts/juicer.sh -s HindIII -z /home/lx_sky6/yt/0720_GJ_genome/5-chromosome2/juicer/run2/1-genome/genome.fa  -y /home/lx_sky6/yt/0720_GJ_genome/5-chromosome2/juicer/run2/2-restriction_sites/hic_HindIII.txt -p /home/lx_sky6/yt/0720_GJ_genome/5-chromosome2/juicer/run2/2-restriction_sites/hic.chrom.sizes -d /home/lx_sky6/yt/0720_GJ_genome/5-chromosome2/juicer/run2/ -D /home/lx_sky6/software/juicer-1.6/ -t 30
+
+##后面call interaction和loop什么的基本都是以.hic文件为输入，这里以call loop为例，用的是hiccups，已经集成在CPU/common/juicer_tools.jar 中（就是单独下载的那个软件）。基本用法就是
+java -jar /home/lx_sky6/software/juicer-1.6/scripts/common/juicer_tools.jar hiccups --cpu --threads 30 -r 5000,10000 --ignore_sparsity  aligned/inter.hic  inter.hic.hiccups
+--r 指定分辨率，用逗号分割
+--ignore-sparsity 因为我的数据量太小，矩阵过于稀疏，需要加这个参数
+example.hic 上一步的.hic文件
+example.hic.hiccups 输出文件名，即输出的显著loop
+
+
+#assemble with 3d-dna
+cd /home/lx_sky6/yt/0720_GJ_genome/5-chromosome2/3ddna
+bash /home/lx_sky6/software/3d-dna-201008/run-asm-pipeline.sh -r 0 -g 100 ../juicer/1-genome/genome.fa ../juicer/aligned/merged_nodups.txt
+
+cd /home/lx_sky6/yt/0720_GJ_genome/5-chromosome2/3ddna/1review/
+bash /home/lx_sky6/software/3d-dna-201008/run-asm-pipeline-post-review.sh -r genome.final0807.review.assembly ../../genome.fa  ../../juicer/aligned/merged_nodups.txt
+##知道最后输出最好结果
+##最终
+##368886738kb
+##165 contigs
+##7 chr (352303608)
+##挂载率95.5%
+##C:98.8%[S:91.5%,D:7.3%],F:0.7%,M:0.5%,n:425
+
+## 6. 去除污染
+cd /home/lx_sky6/yt/0720_GJ_genome/6-contaminants
+cp ../5-chromosome2/3ddna/4-final_review/genome_HiC.fasta .
+
+#filter human_mouse contaminants
+export PATH=/home/lx_sky6/software/miniconda3/envs/yt/bin/:$PATH
+for FILE in genome_HiC.fasta
+  do
+    makeblastdb -in $FILE -input_type fasta -dbtype nucl
+    windowmasker -in $FILE -infmt blastdb -mk_counts -out $FILE.counts
+    windowmasker -in $FILE.counts -sformat obinary -out $FILE.counts.obinary -convert
+    hs-blastn index $FILE
+    hs-blastn align -db $FILE -window_masker_db $FILE.counts.obinary -query /home/lx_sky6/yt/database/NCBI/contaminants/hm_microbes.fa -out $FILE.blast -outfmt 6 -num_threads 40 -evalue 1e-5
+    cat $FILE.blast | awk '{print $2}' | sort -n | uniq > seqid_hm.list 
+    for seq in $(cat seqid_hm.list); do cat $FILE.blast | grep "$seq" | sort -t $'\t' -k2n -k4nr | head -n 1 >> temp.blast; done
+    cat temp.blast | sort -t $'\t' -k4nr > conta_hm.blast
+    rm -rf temp.blast
+  done
+
+####{单行}
+for FILE in genome_HiC.fasta; do makeblastdb -in $FILE -input_type fasta -dbtype nucl;  windowmasker -in $FILE -infmt blastdb -mk_counts -out $FILE.counts; windowmasker -in $FILE.counts -sformat obinary -out $FILE.counts.obinary -convert; hs-blastn index $FILE; hs-blastn align -db $FILE -window_masker_db $FILE.counts.obinary -query /home/lx_sky6/yt/database/NCBI/contaminants/hm_microbes.fa -out $FILE.blast -outfmt 6 -num_threads 40 -evalue 1e-5; cat $FILE.blast | awk '{print $2}' | sort -n | uniq > seqid_hm.list; for seq in $(cat seqid_hm.list); do cat $FILE.blast | grep "$seq" | sort -t $'\t' -k2n -k4nr | head -n 1 >> temp.blast; done; cat temp.blast | sort -t $'\t' -k4nr > conta_hm.blast; rm -rf temp.blast; done
+###
+
+#check the possible contaminants with length shorter than 10000 bp
+for id in $(cat seqid_hm.list); do cat genome_HiC.fasta | seqkit grep -r -p "$id" | seqkit stats >> conta_hm.length; done
+#no sequence shorter tha 10000 bp
+
+#get the final assembly
+export PATH=/home/lx_sky6/software/miniconda3/envs/busco5/bin/:$PATH
+sortbyname.sh in=genome_HiC.fasta out=temp1.fa length descending
+seqkit grep -f Chr.id temp1.fa >Chr_temp.fa
+cat Chr_temp.fa | awk '/^>/{print ">Chr" ++i; next}{print}' | seqkit seq -u -w 0 | seqkit replace -p .+ -r "Chr{nr}" --nr-width 3 >Chr.fa
+seqkit grep -v -f Chr.id temp1.fa >HiC_scaffold.fa
+cat HiC_scaffold.fa | awk '/^>/{print ">Scaffold" ++i; next}{print}' | seqkit seq -u -w 0 | seqkit replace -p .+ -r "Scaffold{nr}" --nr-width 3 >scaffold.fa
+cat Chr.fa scaffold.fa >genome.Fragariastrum_articulatum.fa
+
+##7. 统计组装结果
+## 三代数据回帖
+export PATH=/home/lx_sky6/software/miniconda3/envs/yt/bin/:$PATH
+minimap2 -ax map-hifi -t 60 genome.Fragariastrum_articulatum.fa  /data/0.user_data/lx_sky6/yt/GJ_ccs/BMK230614-BL070-01P0001/cell/BMK230614-BL070-01P0001.ccs.fastq |/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools view -bS -@ 60 |/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools sort -@ 40 >pacbio.bam
+/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools index pacbio.bam -@ 60
+/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools flagstat pacbio.bam  >  flagstat.tax
+##3002854 + 0 mapped (89.52% : N/A)
+
+##二代数据回帖
+bwa index genome.Fragariastrum_articulatum.fa
+bwa mem -t 60 genome.Fragariastrum_articulatum.fa /data/0.user_data/lx_sky6/yt/GJ/Unknown_BI025-01R0001_good_1.fq.gz /data/0.user_data/lx_sky6/yt/GJ/Unknown_BI025-01R0001_good_2.fq.gz |/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools sort -m 16G -@ 16 >aligned.bam
+/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools index aligned.bam -@ 60
+/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools flagstat aligned.bam  >  map_illumina_raw.txt
+##156151408 + 0 mapped (93.99% : N/A)
+
+##RNA回帖
+export PATH=/home/lx_sky6/software/miniconda3/bin/:$PATH
+hisat2-build -p 60 genome.Fragariastrum_articulatum.fa genome
+hisat2  -x genome -p 60 -1 /data/0.user_data/lx_sky6/yt/GJ_DDM_RNA/rawdata/Unknown_BL070-04T0001_1.fq.gz -2 /data/0.user_data/lx_sky6/yt/GJ_DDM_RNA/rawdata/Unknown_BL070-04T0001_2.fq.gz |/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools sort -m 10G -@ 10  > leaf.rna.bam
+/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools  flagstat leaf.rna.bam > leaf.rna.stat
+##51124212 + 0 mapped (91.67% : N/A)
+
+hisat2  -x genome -p 60 -1 /data/0.user_data/lx_sky6/yt/GJ_DDM_RNA/rawdata/Unknown_BL070-04T0002_1.fq.gz -2 /data/0.user_data/lx_sky6/yt/GJ_DDM_RNA/rawdata/Unknown_BL070-04T0002_2.fq.gz |/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools sort -m 10G -@ 10  > root.rna.bam
+/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools  flagstat root.rna.bam > root.rna.stat
+##34583167 + 0 mapped (81.24% : N/A)
+
+##8. 重复序列注释
+##8.1 Repeatmodeler重复序列屏蔽
+export PATH=/home/lx_sky6/software/miniconda3/envs/yt_EDTA/bin/:$PATH
+export PATH=/home/lx_sky6/software/miniconda3/envs/py_36/bin/:$PATH
+export PATH=/home/lx_sky6/software/miniconda3/bin/:$PATH
+
+cd /home/lx_sky6/yt/0720_GJ_genome/8-repeat/1-Repeatmodeler
+/home/lx_sky6/yt/soft/RepeatModeler/BuildDatabase -name genome genome.Fragariastrum_articulatum.fa
+/home/lx_sky6/software/RepeatModeler-2.0.3/RepeatModeler -database genome -pa 59 -LTRStruct 1>repeatmodeler.log 2>&1  #-pa=threads-1
+
+##8.2. EDTA
+mkdir 9-EDTA
+cd /home/lx_sky6/yt/0720_GJ_genome/8-repeat/2-EDTA
+##整合SINE和LINE
+wget https://sines.eimb.ru/banks/SINEs.bnk
+wget https://sines.eimb.ru/banks/LINEs.bnk
+awk '{print $1}' SINEs.bnk |awk '{if(/>/)print $1"#SINE/"$1;else print $1}'|sed 's/\/>/\//g' >SINEs.fa
+awk '{print $1}' LINEs.bnk |awk '{if(/>/)print $1"#LINE/"$1;else print $1}'|sed 's/\/>/\//g' >LINEs.fa
+cat SINEs.fa LINEs.fa >SINE_LINE.fa
+
+##cp /home/lx_sky6/yt/TEanalysis/TEAnalysis/11.software/SINE_LINE.fa . (之前的直接cp)
+export PATH=/home/lx_sky6/software/miniconda3/envs/yt_EDTA/bin/:$PATH
+EDTA.pl --genome genome_renamed.fa --species others --sensitive 0 --anno 1 --threads 40 --curatedlib SINE_LINE.fa
+```
+ERROR: Fail to convert seq IDs to less than 13 characters! Please provide a genome with shorter seq IDs.
+sed 's/Fart_//g' genome.fa >genome_renamed.fa
+EDTA.pl --genome genome_renamed.fa --species others --sensitive 0 --anno 1 --threads 40 --curatedlib SINE_LINE.fa
+```
+
+
+##10. 整合Repeatmodeler和EDTA的结果给Repeatmasker使用
+##安装Repeatmasker
+export PATH=/home/lx_sky6/software/miniconda3/envs/yt_EDTA/bin/:$PATH
+##cd /home/lx_sky6/yt/soft/RepeatMasker/
+##ln -s /home/lx_sky6/software/RepeatMasker/Libraries/RMRBSeqs.embl .
+##ln -s /home/lx_sky6/software/RepeatMasker/Libraries/README.RMRBSeqs .
+##ln -s /home/lx_sky6/software/RepeatMasker/Libraries/Dfam.embl .
+##ln -s /home/lx_sky6/software/RepeatMasker/Libraries/Dfam.hmm .
+##ln -s /home/lx_sky6/software/RepeatMasker/Libraries/Dfam.h5 .
+##./configure
+
+##上面的Dfam为3.6，不能使用famdb.py，下载下面的即可 (太大了，我没下)
+##wget https://www.dfam.org/releases/Dfam_3.7/families/Dfam.embl.gz
+##wget https://www.dfam.org/releases/Dfam_3.7/families/Dfam.h5.gz
+##wget https://www.dfam.org/releases/Dfam_3.7/families/Dfam.hmm.gz
+##这里下载的都是Curated的（也就是不包含从头预测的物种）。如果需要从头预测的数据库可以从Dfam官网下载，包含更多物种。但因为本文讨论非模式物种的注释，RepeatModeler2基本可以完成从头预测的工作，因此只用curated数据库。后期整合到一起就行了。
+##cd ~/database/yt_db
+##wget https://www.dfam.org/releases/Dfam_3.7/families/Dfam_curatedonly.embl.gz
+##wget https://www.dfam.org/releases/Dfam_3.7/families/Dfam_curatedonly.h5.gz
+##wget https://www.dfam.org/releases/Dfam_3.7/families/Dfam_curatedonly.hmm.gz
+##mv Dfam_curatedonly.embl Dfam.embl
+##mv Dfam_curatedonly.h5 Dfam.h5
+##mv Dfam_curatedonly.hmm Dfam.hmm
+
+##ln -s ~/database/yt_db/Dfam.embl .
+##ln -s ~/database/yt_db/Dfam.h5 .
+##ln -s ~/database/yt_db/Dfam.hmm .
+##./configure
+
+##8.3 准备homology-based数据库（我的是蔷薇科物种，所以选择rosids）
+cd /home/lx_sky6/yt/0720_GJ_genome/8-repeat/3-homo
+/home/lx_sky6/yt/soft/RepeatMasker/famdb.py -i /home/lx_sky6/yt/soft/RepeatMasker/Libraries/RepeatMaskerLib.h5 families -f embl -a -d rosids > rosids_ad.emb
+perl /home/lx_sky6/yt/soft/RepeatMasker/util/buildRMLibFromEMBL.pl rosids_ad.emb >rosids_ad.fasta
+
+##8.4 repeatmasker ##(本次只用了edta的结果屏蔽，为了降低注释压力)
+export PATH=/home/lx_sky6/software/miniconda3/envs/yt_EDTA/bin/:$PATH
+cd /home/lx_sky6/yt/0720_GJ_genome/8-repeat/4-Repeatmasker
+##cat repeatmasker.taxon.fa mydb-families.fa > taxon.repeatlib.fa
+/home/lx_sky6/software/RepeatMasker/RepeatMasker -e ncbi -pa 110 -xsmall -lib repeats.lib.fa  genome.fa
+/home/lx_sky6/software/RepeatMasker/util/rmOutToGFF3.pl genome.fa.out > repeats.gff
+cat repeats.gff|grep -v -e "Satellite" -e ")n" -e "-rich"|perl -ane '$id; if(!/^\#/){@F = split(/\t/, $_); chomp $F[-1];$id++; $F[-1] .= "\;ID=$id"; $_ = join("\t", @F)."\n"} print $_' >repeats.reformat.gff
+/home/lx_sky6/yt/soft/RepeatMasker/util/buildSummary.pl genome.fa.out > repeats.summary
+
+##9. braker2
+##9.1 Trinity 无参组装
+cd /home/lx_sky6/yt/0720_GJ_genome/Trinity
+export PATH=/home/lx_sky6/software/miniconda3/envs/rna_fmj/bin/:$PATH
+Trinity --seqType fq --max_memory 100G --left /data/0.user_data/lx_sky6/yt/GJ_DDM_RNA/rawdata/GJ_left.fq.gz --right  /data/0.user_data/lx_sky6/yt/GJ_DDM_RNA/rawdata/GJ_right.fq.gz  --CPU 60
+##生成gff3
+##pasa整合
+cd /home/lx_sky6/yt/0720_GJ_genome/9-braker2/Trinity/1-pasa
+export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/pasa/bin:$PATH
+/home/lx_sky6/yt/soft/miniconda3/envs/pasa/opt/pasa-2.5.3/Launch_PASA_pipeline.pl -c alignAssembly.config -C -R -g genome.Fragariastrum_articulatum.fa  -t ../trinity_out_dir.Trinity.fasta --ALIGNERS blat
+
+database.sqlite.pasa_assemblies_described.txt
+database.sqlite.pasa_assemblies.gff3
+database.sqlite.pasa_assemblies.gtf
+database.sqlite.pasa_assemblies.bed
+##其中gff3格式用于后续的分析。
+
+
+
+
+##9.2 stringtie有参组装(hisat2+stringtie+TransBorrow/gffread)
+##export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/TransBorrow/bin/:$PATH
+cd /home/lx_sky6/yt/0720_GJ_genome/9-braker2/Stringtie
+export PATH=/home/lx_sky6/software/miniconda3/bin/:$PATH
+##/home/lx_sky6/yt/soft/stringtie-2.1.3.Linux_x86_64/stringtie leaf.rna.bam -o leaf.stringtie.gtf -p 60 -l Fart_trans
+##/home/lx_sky6/yt/soft/stringtie-2.1.3.Linux_x86_64/stringtie root.rna.bam -o root.stringtie.gtf  -p 60 -l Fart_trans
+/home/lx_sky6/yt/soft/stringtie-2.1.3.Linux_x86_64/stringtie pacbio.bam -o trans.stringtie.gtf  -p 60 -l Cbre_trans
+##gffread -w leaf.trans.stringtie.fa -g ../../7-genome_stats/genome.Fragariastrum_articulatum.fa leaf.stringtie.gtf
+##gffread -w root.trans.stringtie.fa -g ../../7-genome_stats/genome.Fragariastrum_articulatum.fa root.stringtie.gtf
+gffread -w hebin.trans.stringtie.fa -g ../../6-contaminants/genome.Fragariastrum_articulatum.fa hebin.stringtie.gtf
+##生成root和leaf的fa文件
+####发现gffread生成的gff3和/home/lx_sky6/yt/script/perl-master/cufflinks_gtf_to_alignment_gff3.pl生成的gff3有点区别
+##export PATH=/home/lx_sky6/software/miniconda3/envs/py_36/bin:$PATH
+perl /home/lx_sky6/yt/script/perl-master/cufflinks_gtf_to_alignment_gff3.pl hebin.stringtie.gtf  >hebin.stringtie.gff3 ##(不用gffread)
+##修改use lib ("/home/lx_sky6/software/miniconda3/envs/py_36/lib/");
+
+##对于后续的EvidenceModeler而言，它不需要UTR信息，只需要编码区CDS，需要用TransDecoder进行编码区预测
+##export PATH=/home/lx_sky6/software/miniconda3/envs/py_36/bin:$PATH
+##TransDecoder.LongOrfs -t ../leaf.trans.stringtie.fa
+##TransDecoder.Predict -t ../leaf.trans.stringtie.fa
+##cdna_alignment_orf_to_genome_orf.pl leaf.trans.stringtie.fa.transdecoder.gff3 ../leaf.trans.stringtie.fa.stringtie.gff3 ../leaf.trans.stringtie.fa.stringtie.fa > leaf.trans.stringtie.fa.transdecoder.genome.gff3
+##TransDecoder.LongOrfs -t ../root.trans.stringtie.fa
+##TransDecoder.Predict -t ../root.trans.stringtie.fa
+##cdna_alignment_orf_to_genome_orf.pl root.trans.stringtie.fa.transdecoder.gff3 ../root.trans.stringtie.fa.stringtie.gff3 ../root.trans.stringtie.fa.stringtie.fa > root.trans.stringtie.fa.transdecoder.genome.gff3
+
+TransDecoder.LongOrfs -t ../hebin.trans.stringtie.fa
+TransDecoder.Predict -t ../hebin.trans.stringtie.fa
+cdna_alignment_orf_to_genome_orf.pl hebin.stringtie.fa.transdecoder.gff3  ../hebin.stringtie.gff3 ../hebin.stringtie.fa > hebin.stringtie.fa.transdecoder.genome.gff3
+##hebin.stringtie.fa.transdecoder.genome.gff3给evm整合
+
+
+##9.3 braker2注释
+##Fragaria_nubicola_proteins.faa太烂没用
+##pep选择了2个Fragaria（Fragaria_vesca），2个Potentilla（Potentilla micrantha，Potentilla_anserina），1个Atha和一个Osat {删除序列中的?.这些符号}
+##/home/lx_sky6/software/miniconda3/envs/braker2/bin/braker.pl --CDBTOOLS_PATH=/home/lx_sky6/yt/soft/cdbfasta-master/ --AUGUSTUS_BIN_PATH=/home/lx_sky6/software/miniconda3/envs/braker2/bin/ --AUGUSTUS_SCRIPTS_PATH=/home/lx_sky6/software/miniconda3/envs/braker2/bin/ --AUGUSTUS_CONFIG_PATH=/home/lx_sky6/software/miniconda3/envs/braker2/config/ --PROTHINT_PATH=/home/lx_sky6/software/genemark/ProtHint/bin/ --cores 48 --species=Potentilla_articulata --genome=genome.fa.masked --softmasking --bam=/home/lx_sky6/yt/0720_GJ_genome/7-genome_stats/hebin.rna.bam --prot_seq=5s.pep.fa --etpmode --gff3
+##exonerate模式太慢换etpmode
+
+
+##只用edta的结果屏蔽基因组
+export PATH=/home/lx_sky6/yt/micromamba/envs/braker3/bin/:$PATH
+cd /home/lx_sky6/yt/0720_GJ_genome/9-braker2
+
+/home/lx_sky6/yt/micromamba/envs/braker3/bin/braker.pl --AUGUSTUS_BIN_PATH=/home/lx_sky6/yt/micromamba/envs/braker3/bin/ --AUGUSTUS_SCRIPTS_PATH=/home/lx_sky6/yt/micromamba/envs/braker3/bin/ --AUGUSTUS_CONFIG_PATH=/home/lx_sky6/yt/micromamba/envs/braker3/config/  --CDBTOOLS_PATH=/home/lx_sky6/yt/soft/cdbfasta-master/ --PROTHINT_PATH=/home/lx_sky6/software/genemark/ProtHint/bin/ --cores 48 --species=Potentilla_articulata --genome=genome.fa.masked --softmasking --bam=/home/lx_sky6/yt/0720_GJ_genome/7-genome_stats/hebin.rna.bam --prot_seq=5s.pep.fa --etpmode --gff3
+##braker.gff给maker
+##augustus.hints.gff3和GeneMark-ES/genemark.gtf进一步处理给evm整合
+
+
+
+##10 maker或者pasa+evm
+##10.1 pasa+evm
+###genomethreader获取同源蛋白的gff3{跑之前把pep中的*和.删除} pep选择了2个Fragaria（Fragaria_nubicola，Fragaria_vesca），2个Potentilla（Potentilla micrantha，Potentilla_anserina），1个Atha和一个Osat
+cd /home/lx_sky6/yt/0720_GJ_genome/10-evm/1-gth
+##export PATH=/home/lx_sky6/software/miniconda3/bin:$PATH
+export PATH=/home/lx_sky6/software/miniconda3/envs/py_36/bin:$PATH
+gth -genomic /home/lx_sky6/yt/0720_GJ_genome/8-repeat/4-Repeatmasker/genome.fa.masked -protein /home/lx_sky6/yt/0720_GJ_genome/9-braker2/6s.pep.fa -intermediate -gff3out > protein_alignments.gff3
+perl /home/lx_sky6/software/miniconda3/envs/pasa/opt/evidencemodeler-1.1.1/EvmUtils/Convert_gth.pl protein_alignments.gff3 >protein_alignments2.gff
+perl /home/lx_sky6/software/miniconda3/envs/pasa/opt/evidencemodeler-1.1.1/EvmUtils/homolog_change_gff3.pl protein_alignments2.gff > protein_alignments3.gff
+
+###pasa整合转录组数据
+##合并trinity和stringtie的结果为transcripts2pasa.fa
+
+##DATABASE=/home/lx_sky6/yt/soft/miniconda3/envs/pasa/opt/pasa-2.5.3/sqlite/Fart_only_trinity.sqlite ##pasa只整合trinity的结果，Stringtie的结果用TransDecoder预测
+cd /home/lx_sky6/yt/0720_GJ_genome/9-braker2/Trinity/1-pasa
+export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/pasa/bin:$PATH
+/home/lx_sky6/yt/soft/miniconda3/envs/pasa/opt/pasa-2.5.3/Launch_PASA_pipeline.pl -c alignAssembly.config -C -R -g genome.Fragariastrum_articulatum.fa  -t ../trinity_out_dir.Trinity.fasta --ALIGNERS blat
+
+
+##evm整合
+##braker2和TransDecoder生成的gene预测的gff3
+##pasa生成的转录组的gff3
+##gth或者gemoma生成homo的gff3
+export PATH=/home/lx_sky6/software/miniconda3/bin:$PATH
+export PATH=/home/lx_sky6/software/miniconda3/envs/py_36/bin:$PATH
+export PATH=/home/lx_sky6/software/miniconda3/envs/pasa/bin:$PATH
+cd  /home/lx_sky6/yt/0720_GJ_genome/10-evm
+
+##braker2
+perl /home/lx_sky6/yt/soft/EVidenceModeler/EvmUtils/misc/augustus_GFF3_to_EVM_GFF3.pl ../9-braker2/braker/augustus.hints.gff3 >evm_augustus.gff3
+perl /home/lx_sky6/yt/soft/EVidenceModeler/EvmUtils/misc/GeneMarkHMM_GTF_to_EVM_GFF3.pl ../9-braker2/braker/GeneMark-ES/genemark.gtf >evm_genemark.gff3
+cat evm_augustus.gff3 evm_genemark.gff3 hebin.stringtie.fa.transdecoder.genome.gff3  > evm_abinitio.gff3
+
+##Gemoma（gth二选一）
+
+##Gemoma同源预测(或者gth的结果)
+##cd /home/lx_sky6/yt/soft/miniconda3/envs/gemoma/share/gemoma-1.9-0 {要进入这个文件夹才可以使用}
+export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/gemoma/bin/:$PATH
+cd /home/lx_sky6/yt/soft/miniconda3/envs/gemoma/share/gemoma-1.9-0/
+##./pipeline.sh /home/lx_sky6/yt/0720_GJ_genome/genome.Fragariastrum_articulatum.fa /home/lx_sky6/yt/database/GJ_annotation_speies/Potentilla_anserina/data/GCF_933775445.1/genomic.gff /home/lx_sky6/yt/database/GJ_annotation_speies/Potentilla_anserina/data/GCF_933775445.1/GCF_933775445.1_drPotAnse1.1_genomic.fna 8 . FR_UNSTRANDED  /home/lx_sky6/yt/0720_GJ_genome/7-genome_stats/leaf.rna.bam
+##三个参考跑三次
+nohup java -jar GeMoMa-1.9.jar CLI GeMoMaPipeline threads=20 outdir=/home/lx_sky6/yt/soft/miniconda3/envs/gemoma/share/gemoma-1.9-0/Potentilla_anserina_Gemoma GeMoMa.Score=ReAlign AnnotationFinalizer.r=NO o=true t=/home/lx_sky6/yt/0720_GJ_genome/genome.Fragariastrum_articulatum.fa i=Potentilla_anserina a=/home/lx_sky6/yt/database/GJ_annotation_speies/Potentilla_anserina/data/GCF_933775445.1/genomic.gff g=/home/lx_sky6/yt/database/GJ_annotation_speies/Potentilla_anserina/data/GCF_933775445.1/GCF_933775445.1_drPotAnse1.1_genomic.fna  &
+
+nohup java -jar GeMoMa-1.9.jar CLI GeMoMaPipeline threads=40 outdir=/home/lx_sky6/yt/soft/miniconda3/envs/gemoma/share/gemoma-1.9-0/Fragaria_vesca_Gemoma GeMoMa.Score=ReAlign AnnotationFinalizer.r=NO o=true t=/home/lx_sky6/yt/0720_GJ_genome/genome.Fragariastrum_articulatum.fa i=Fragaria_vesca a=/home/lx_sky6/yt/database/GJ_annotation_speies/Fragaria_vesca_v6_genome.gff  g=/home/lx_sky6/yt/database/GJ_annotation_speies/Fragaria_vesca_v6_genome.fasta &
+
+nohup java -jar GeMoMa-1.9.jar CLI GeMoMaPipeline threads=40 outdir=/home/lx_sky6/yt/soft/miniconda3/envs/gemoma/share/gemoma-1.9-0/Fragaria_vesca_Gemoma GeMoMa.Score=ReAlign AnnotationFinalizer.r=NO o=true t=/home/lx_sky6/yt/0720_GJ_genome/genome.Fragariastrum_articulatum.fa i=Fragaria_vesca a=/home/lx_sky6/yt/database/Fragaria_vesca_v4.0.a2/PhytozomeV13/Fvesca_677_v4.0.a2.gene.gff3.gz  g=/home/lx_sky6/yt/database/Fragaria_vesca_v4.0.a2/PhytozomeV13/Fvesca_677_v4.0.a1.fa.gz &
+
+nohup java -jar GeMoMa-1.9.jar CLI GeMoMaPipeline threads=30 outdir=/home/lx_sky6/yt/soft/miniconda3/envs/gemoma/share/gemoma-1.9-0/Arabidopsis_thaliana_Gemoma GeMoMa.Score=ReAlign AnnotationFinalizer.r=NO o=true t=/home/lx_sky6/yt/0720_GJ_genome/genome.Fragariastrum_articulatum.fa i=Arabidopsis_thaliana a=/home/lx_sky6/yt/database/TAIR10/TAIR10_GFF3_genes.gff g=/home/lx_sky6/yt/database/TAIR10/TAIR10_chr_all.fas  &
+
+nohup java -jar GeMoMa-1.9.jar CLI GeMoMaPipeline threads=30 outdir=/home/lx_sky6/yt/soft/miniconda3/envs/gemoma/share/gemoma-1.9-0/Osativa_Gemoma GeMoMa.Score=ReAlign AnnotationFinalizer.r=NO o=true t=/home/lx_sky6/yt/0720_GJ_genome/genome.Fragariastrum_articulatum.fa i=Osativa a=/home/lx_sky6/yt/database/Osativa_V7.0_Phytozome/Osativa_323_v7.0.gene.gff3 g=/home/lx_sky6/yt/database/Osativa_V7.0_Phytozome/Osativa_323_v7.0.fa  &
+
+
+
+
+##多个参考只需 just repeat s=own and the parameter tags i, a, g with the corresponding values.
+mv /home/lx_sky6/yt/soft/miniconda3/envs/gemoma/share/gemoma-1.9-0/*.Gemoma /home/lx_sky6/yt/0720_GJ_genome/10-evm/3-Gemoma
+cd /home/lx_sky6/yt/0720_GJ_genome/10-evm/3-Gemoma
+perl /home/lx_sky6/yt/soft/EVidenceModeler/EvmUtils/misc/GeMoMa_gff_to_gff3.pl Fragaria_vesca_Gemoma/final_annotation.gff >Fragaria_vesca_Gemoma2evm.gff3
+perl /home/lx_sky6/yt/soft/EVidenceModeler/EvmUtils/misc/GeMoMa_gff_to_gff3.pl Potentilla_anserina_Gemoma/final_annotation.gff >Potentilla_anserina_Gemoma2evm.gff3
+
+
+##处理gff给evm整合
+####修改misc下面所有脚本的：use lib ("/home/lx_sky6/software/miniconda3/envs/py_36/lib/");
+export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/gemoma/bin/:$PATH
+cd /home/lx_sky6/yt/0720_GJ_genome/10-evm/3-Gemoma
+perl /home/lx_sky6/yt/soft/EVidenceModeler/EvmUtils/misc/GeMoMa_gff_to_gff3.pl ./Potentilla_anserina_Gemoma/final_annotation.gff >Potentilla_anserina_Gemoma2evm.gff3
+perl /home/lx_sky6/yt/soft/EVidenceModeler/EvmUtils/misc/GeMoMa_gff_to_gff3.pl ./Fragaria_vesca_Gemoma/final_annotation.gff  >Fragaria_vesca_Gemoma2evm.gff3
+cat Fragaria_vesca_Gemoma2evm.gff3 Potentilla_anserina_Gemoma2evm.gff3  > protein_alignments.gff3
+
+
+##Stringtie (TransDecoder)
+cp ../9-braker2/Stringtie/TransDecoder/hebin.stringtie.fa.transdecoder.genome.gff3 .
+##trinity (PASA)
+cp ../9-braker2/Trinity/1-pasa/Fart_only_trinity.sqlite.pasa_assemblies.gff3 .
+
+
+##gth（gemoma二选一）
+##处理gff给evm整合 (修改脚本中lib的路径"/home/lx_sky6/software/miniconda3/envs/py_36/lib/")
+cd /home/lx_sky6/yt/0720_GJ_genome/10-evm2/1-gth
+##export PATH=/home/lx_sky6/software/miniconda3/bin:$PATH
+export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/gth/bin:$PATH
+gth -genomic /home/lx_sky6/yt/0720_GJ_genome/8-repeat/4-Repeatmasker/genome.fa.masked -protein 6s.pep.fa -intermediate -gff3out > protein_alignments.gff3
+perl /home/lx_sky6/yt/soft/EVidenceModeler/EvmUtils/misc/genomeThreader_to_evm_gff3.pl /home/lx_sky6/yt/0720_GJ_genome/10-evm2/1-gth/protein_alignments.gff3 ./gth_alignments.gff3
+
+
+##EVM整合
+cat hebin.stringtie.fa.transdecoder.genome.gff3 evm_abinitio.gff3 >gene_predictions.gff3
+cp Fart_only_trinity.sqlite.pasa_assemblies.gff3 transcript_alignments.gff3
+##cat 3-Gemoma/*.gff3 >protein_alignments.gff3
+cat 3-Gemoma/*.gff3 ./gth_alignments.gff3 >protein_alignments.gff3
+
+
+
+/home/lx_sky6/software/miniconda3/envs/pasa/opt/evidencemodeler-1.1.1/EvmUtils/partition_EVM_inputs.pl --genome genome.Fragariastrum_articulatum.fa --gene_predictions gene_predictions.gff3 --transcript_alignments transcript_alignments.gff3 --protein_alignments protein_alignments.gff3 --segmentSize 100000 --overlapSize 10000 --partition_listing partitions_list.out
+
+/home/lx_sky6/software/miniconda3/envs/pasa/opt/evidencemodeler-1.1.1/EvmUtils/write_EVM_commands.pl --genome ./genome.Fragariastrum_articulatum.fa --weights /home/lx_sky6/yt/0720_GJ_genome/10-evm/weights.txt --gene_predictions gene_predictions.gff3 --protein_alignments protein_alignments.gff3 --transcript_alignments transcript_alignments.gff3 --output_file_name evm.out  --partitions partitions_list.out >  commands.list
+
+/home/lx_sky6/software/miniconda3/envs/pasa/opt/evidencemodeler-1.1.1/EvmUtils/execute_EVM_commands.pl commands.list | tee run.log
+
+/home/lx_sky6/software/miniconda3/envs/pasa/opt/evidencemodeler-1.1.1/EvmUtils/recombine_EVM_partial_outputs.pl --partitions partitions_list.out --output_file_name evm.out
+
+/home/lx_sky6/software/miniconda3/envs/pasa/opt/evidencemodeler-1.1.1/EvmUtils/convert_EVM_outputs_to_GFF3.pl  --partitions partitions_list.out --output evm.out  --genome ./genome.Fragariastrum_articulatum.fa
+
+find . -regex ".*evm.out.gff3" -exec cat {} \; | bedtools sort -i - > EVM.all.gff
+export PATH=/home/lx_sky6/software/miniconda3/envs/py_36/bin:$PATH
+
+gffread EVM.all.gff -g ./genome.Fragariastrum_articulatum.fa -y Fart_protein.fasta -x Fart_cds.fasta
+
+
+###只用TransDecoder、pasa、gemoma和braker2的结果共注释基因个数为43435个
+ls *.fasta |cut -d "." -f1|while read id;do ls EVM.all.gff; grep "EVM" EVM.all.gff |grep -c "gene"; done
+##busco
+##C:98.4%[S:92.5%,D:5.9%],F:1.2%,M:0.4%,n:425
+##用TransDecoder、pasa、gth、gemoma和braker2的结果共注释基因个数为个
+
+
+
+
+##10.2 maker
+##转录组结果（有参+无参）
+cat ../9-braker2/Trinity/trimed.fa ../9-braker2/Stringtie/leaf.root/contigs.reduced.fa >transcripts2pasa.fa
+
+##braker2的从头预测结果
+cp /home/lx_sky6/yt/0720_GJ_genome/9-braker2/braker/braker.gff3 .
+
+
+##maker
+export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/maker/bin/:$PATH ##使用maker和mpiexec
+export PATH=/home/lx_sky6/yt/micromamba/envs/braker3/bin/:$PATH ##使用augustus
+cd /home/lx_sky6/yt/0720_GJ_genome/10-maker
+maker -CTL
+#modify the paramters in maker_opts.ctl and maker_exe.ctl
+#genome=/home/lx_sky6/yt/0720_GJ_genome/genome.Fragariastrum_articulatum.fa
+#est=/home/lx_sky6/yt/0720_GJ_genome/9-braker2/Stringtie/hebin.stringtie.fa
+#protein=/home/lx_sky6/yt/0720_GJ_genome/00-annotation_file/2-braker_pep/5s.pep.fa
+#model_org=
+#rm_gff=/home/lx_sky6/yt/0720_GJ_genome/8-repeat/4-Repeatmasker/repeats.reformat.gff
+#pred_gff=/home/lx_sky6/yt/0720_GJ_genome/9-braker2/braker/braker.gff3
+#est2genome=1
+
+#be cautious! The "mpiexec" executed here is from MPICH rather than the default OpenMpi, otherwise Warning will arise. 
+##be cautious! maker需要的repeatmasker要和你上一步屏蔽genome用的repeatmaske(版本和数据库)r一致，不然报错。
+mpiexec -n 32 /home/lx_sky6/yt/soft/maker/bin/maker
+
+cd genome*.maker.output/
+/home/lx_sky6/yt/soft/maker/bin/fasta_merge -d genome.fa_master_datastore_index.log
+/home/lx_sky6/yt/soft/maker/bin/gff3_merge -d genome.fa_master_datastore_index.log
+#check the posible errors when maker failed "XXX FAILED" in genome*log file
+
+
+##orthofinder
+
+mkdir 3-tree/ && cd 3-tree
+ls ../Results*/Single_Copy_Orthologue_Sequences/ | cut -d "/" -f 4 | sed "s/.fa//g" > loci.list ##213
+
+mkdir 0-raw 1-mafft 2-trim 3-ML
+cd 0-raw
+##修改每个og下面的序列名字为物种名
+for loci in $(cat ../loci.list); do cat ../../Results_*/Single_Copy_Orthologue_Sequences/$loci.fa | seqkit seq -n | cut -d "-" -f 1 > t1; cat ../../Results_*/Single_Copy_Orthologue_Sequences/$loci.fa | seqkit seq -s -w 0 > t2; paste t1 t2 | seqkit tab2fx > $loci.fa; rm t1 t2; done
+
+#phylogenetic tree
+cd tree/
+##export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/orthofinder/bin/:$PATH
+for gene in $(sed -n '1,1000p' loci.list); do linsi --thread 24  0-raw/$gene.fa > 1-mafft/$gene.mafft.fa; done
+
+
+cd 2-trim
+for gene in $(cat ../loci.list); do java -jar /home/lx_sky6/yt/soft/BMGE/bmge/BMGE-1.12/BMGE.jar -i ../1-mafft/$gene.mafft.fa -t AA -of $gene.fas >> ../log.trim; done
+perl /home/lx_sky6/software/FASconCAT-G/FASconCAT-G_v1.05.1.pl -s -l
+mv FcC* ../3-ML && cd ../3-ML
+
+cd 3-ML
+#reroot the outgroup as the first taxon in the fas file
+echo 'Atha10' >list
+cat *fas | seqkit grep -f list | seqkit seq -u -w 0 > outgroup.fa (.fas为FcC_supermatrix.fas)
+cat *fas | seqkit grep -v -f list | seqkit seq -u -w 0 > ingroup.fa
+cat outgroup.fa ingroup.fa > FcC_supermatrix.fas
+rm ingroup* outgroup* list
+iqtree -s FcC_supermatrix.fas -p FcC_supermatrix_partition.txt -m MFP --mset LG --msub nuclear --rclusterf 10 -B 1000 --alrt 1000 -T AUTO  
+ 
+
+cd 4-mcmctree
+mkdir 0-phylip
+for loci in $(cat ../loci.list); do readal -in ../2-trim/$loci.fas -out 0-phylip/$loci.phy -phylip3.2; done
+cat 0-phylip/*phy > input.phy
+mcmctree mcmctree.ctl ##(ndata=40个单拷贝)
+
+#for the protein sequences
+rm out.BV rst*
+cp /home/lx_sky6/software/paml4.9j/dat/lg.dat .
+for file in tmp*ctl; do sed -i "s/model = 0/model = 2/g" $file; sed -i "s/aaRatefile = /aaRatefile = lg.dat/g" $file; sed -i "s/method = 0/method = 1/g" $file; done ##lg.dat
+##for file in tmp*ctl; do sed -i "s/model = 0/model = 2/g" $file; sed -i "s/aaRatefile = /aaRatefile = lg.dat/g" $file; sed -i "s/method = 0/method = 1/g" $file; done ##wag.dat
+for file in tmp*ctl; do codeml $file; cat rst2 >> in.BV; done
+##再次运行
+mcmctree mcmctree.ctl
+
+
+##ZDH
+cp ../../10-evm/3-busco_run2/cds.fa . ##后续分析用的busco2的结果
+##ncbi的就这么处理
+sed -i 's/_[0-9]\{1,\} \[gene=.*//g' Rchi.fasta
+sed -i 's/lcl.*_cds_//g' Rchi.fasta
+##Phytozome这么处理
+sed -i 's/ pacid=.*//g' Csat.fasta
+
+
+
+##cafe
+cd /home/lx_sky6/yt/0720_GJ_genome/14-cafe
+cp ../12-orthofinder/3-tree/4-divergence/FigTree.tre .
+cp ../12-orthofinder/Results_Sep09/Orthogroups/Orthogroups.GeneCount.tsv .
+
+cat FigTree.tre | sed 's/\[[^]]\+\]//g'| awk -F "=" '/UTREE/{print $2} ' > input.tree.nwk
+sed -e 's/:/\n:/g' -e 's/\([),]\)/\n\1/g' input.tree.nwk |awk '{if($1~/:$/){printf ":"100*$2} else {printf $0}}' |sed 's/\s\+//g' > input.tree
+
+sed 's/[a-zA-Z0-9]\+$//' Orthogroups.GeneCount.tsv| awk '{print $1"\t"$0}' > input.tab
+
+#过滤物种特异性基因家族
+##less input.tab |awk '{sp=0; for(i=3; i<= NF; i++){if($i>0) {sp+=1}} ; if(sp>=2 || NR ==1 ){print $0}}' > input_genecount_f1.tab
+#过滤单个物种基因过多的家族
+##less input_genecount_f1.tab|awk '{sp=0; for(i=3; i<= NF; i++) {if($i>100){sp+=1}} ; if(sp < 1 || NR==1 ){print $0}}' >input_genecount_s.tab
+
+nohup cafe5 --infile input_genecount_s.tab  --tree input.tree --output_prefix cafe_ortho --cores 30 &
+
+
+less -S Base_branch_probabilities.tab |awk '$14<0.05 && NR != 1'  >Fart.genefam.id
+awk '{ if(NR==FNR){A[$1] = 1} else{ if(FNR==1 || A[$1]){print $0}}}' Fart.genefam.id Base_change.tab >Fart_change.tab.genefam
+less Fart_change.tab.genefam |awk '$4>0' > Fart_change.tab.genefam.increase
+less Fart_change.tab.genefam |awk '$4<0' > Fart_change.tab.genefam.decrease
+
+awk 'NR != 1 {print $1}'  Fart_change.tab.genefam.increase >Fart_change.tab.genefam.increase.id ##237 og
+awk '{print $1}' Fart_change.tab.genefam.decrease > Fart_change.tab.genefam.decrease.id ##23 og
+
+for id in $(cat  ../Fart_change.tab.genefam.increase.id); do cat ../../../12-orthofinder/Results_Sep09/Orthogroups/Orthogroups.txt | grep "$id" | sed "s/ /\n/g" | grep 'Fart' >$id.list; echo "$id $(cat $id.list|wc -l)" >>gene.number; done
+
+cat OG00*.list >3all_expansion.id
+mkdir increase 
+mv gene.number OG*.list increase
+sed -i 's/^Fart-//g' all_expansion.id ##1163个基因
+
+for id in $(cat  ../Fart_change.tab.genefam.decrease.id); do cat ../../../12-orthofinder/Results_Sep09/Orthogroups/Orthogroups.txt | grep "$id" | sed "s/ /\n/g" | grep 'Fart' >$id.list; echo "$id $(cat $id.list|wc -l)" >>gene.number; done
+cat OG00*.list >all_contract.id
+mkdir decrease 
+mv gene.number OG*.list decrease
+sed -i 's/^Fart-//g' all_contract.id ##38个基因
+
+
+
+
+
+
+export PATH=/home/lx_sky6/software/miniconda3/envs/yt/bin:$PATH
+
+##1-renamed_pep为一个文件夹，里面包含了需要比对的物种蛋白序列,名字需要改为*.aa.fas
+python batch_reciprocal_blast.py REF.fas 1-renamed_pep
+
+
+export PATH=/home/lx_sky6/software/miniconda3/envs/yt/bin:$PATH
+python2 /home/lx_sky6/yt/0310_aquatic_botany/ZDH/parsingLIST.py ./ /home/lx_sky6/yt/0720_GJ_genome/13-ZDH/2-cds
+##ortholog目录一共生成3428个ortholog.fasta
+
+##python2 /home/lx_sky6/yt/script/positive_select/singlePep2CDS.py 3-ortholog_cds/ ortholog/ ##后缀为fna
+python2 /home/lx_sky6/yt/script/positive_select/singlePep.fa2CDS.fa.py 3-ortholog_cds/ ortholog/
+##后缀为fasta
+
+ls SingleCopyCds/*.fasta|cut -d '/' -f2 >SingleCopyCds_gene.list
+##拷贝一个备份
+cp -r SingleCopyCds SingleCopyCds.bak
+for fa in $(cat SingleCopyCds_gene.list); do sed -i 's/-.*//g' SingleCopyCds/$fa;done
+
+
+cd /home/lx_sky6/yt/0720_GJ_genome/13-ZDH/5-PSG
+perl /home/lx_sky6/czyf/rnaseq_fmj/software/paml_2.3.pl -i=/home/lx_sky6/yt/0720_GJ_genome/13-ZDH/SingleCopyCds/ -t=/home/lx_sky6/yt/0720_GJ_genome/13-ZDH/input.tree -m=ModelAbranchSite -m=NullModelAbranchSite
+##为前景枝
+python /home/lx_sky6/yt/script/positive_select/branch_site_steve1.py ./run_paml prank
+less paml_out.steve|cut -d '     ' -f1|cut -d '.' -f1 >positive_list.txt ##还要筛选
+for id in $(cat positive_list.txt);do grep 'Fart' ../ortholog/$id.fasta |sed 's/>Fart-//g' >>Fart_positive_genome_list.txt; done
+
+##TB1基因没有被选择
+
+
+
+##15-Circos
+seqtk comp ../genome.Fragariastrum_articulatum.fa |grep "^Chr" |awk '{print $1"\t"$2}' >genome.len
+
+awk '{print "chr\t-\t"$1"\t"$1"\t0\t"$2"\tchr"NR}' genome.len > FA_karyotype.txt
+
+bedtools makewindows -w 50000 -g genome.len > genome.window.bed
+
+seqtk subseq ../genome.Fragariastrum_articulatum.fa genome.window.bed > genome.window.fasta
+seqtk comp genome.window.fasta |awk '{print $1 "\t" ($4+$5)/($3+$4+$5+$6)}' |awk -F ":|-" '{print $1"\t"$2"\t"$3"\t"$4}' >FA_gc.txt
+
+conda activate py_36
+sed '/^Scaffold/d' ../EVM.all.gff >EVM.FA.chromosome.gff
+
+convert2bed -i gff < EVM.FA.chromosome.gff > FA.bed
+
+bedtools intersect -a genome.window.bed -b FA.bed -c -F 0.1 > FA_genecount.txt
+
+bedtools coverage -a genome.window.bed -b ../8-repeat/2-EDTA/genome.fa.mod.EDTA.anno/genome.fa.mod.EDTA.TEanno.gff3  |awk '{print $1 "\t" $2 "\t" $3 "\t" $7}' >FA_repeat.txt
+
+conda activate jcvi
+python3 -m jcvi.formats.gff bed EVM.FA.chromosome.gff -o FA1.bed
+python3 -m jcvi.formats.gff bed EVM.FA.chromosome.gff -o FA2.bed
+python3 -m jcvi.formats.bed uniq FA1.bed
+python3 -m jcvi.formats.bed uniq FA2.bed
+
+sed -i 's/evm.TU/evm.model/g' FA1.uniq.bed
+sed -i 's/evm.TU/evm.model/g' FA2.uniq.bed
+
+mv FA1.uniq.bed FA1.bed
+mv FA2.uniq.bed FA2.bed
+
+awk '{print $4}' FA1.bed | seqkit grep -f - ../cds.fa >FA1.cds
+awk '{print $4}' FA2.bed | seqkit grep -f - ../cds.fa >FA2.cds
+
+python -m jcvi.compara.catalog ortholog --no_strip_names FA1 FA2
+python -m jcvi.compara.synteny screen --minspan=30 --simple FA1.FA2.anchors FA1.FA2.anchors.new
+
+python /home/lx_sky6/software/miniconda3/envs/jcvi/simple2links.py FA1.FA2.anchors.simple
+mv FA1.FA2.anchors.simple_link.txt FA_link.txt
+
+##circos -model 查看缺少模块
+circos -conf circos.conf
+##参考https://yanzhongsino.github.io/2021/11/16/bio_plot_Circos/
+
+
+
+
+

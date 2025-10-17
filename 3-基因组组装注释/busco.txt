@@ -1,0 +1,88 @@
+conda create -n busco5
+conda activate busco5
+conda install -c "bioconda/label/broken" busco
+ 
+ # 此时，busco命令已经在conda环境中了，执行busco，根据报错，安装依赖包
+## /home/lx_sky6/software/miniconda3/envs/busco5/bin/busco 
+ 
+ 
+ 修改config.ini,配置依赖路径
+ vim /home/lx_sky6/yt/soft/busco-5.4.5/config/config.ini
+ 
+ ```
+ [tblastn]
+path = /home/lx_sky6/software/miniconda3/bin/
+command = tblastn
+
+[makeblastdb]
+path = /home/lx_sky6/software/miniconda3/bin/
+command = makeblastdb
+ 
+ [metaeuk]
+path = /home/lx_sky6/weipei/my_software/metaeuk/build/bin
+command = metaeuk
+
+[augustus]
+path = /home/lx_sky6/software/miniconda3/envs/braker2/bin/
+command = augustus
+
+[etraining]
+path = /home/lx_sky6/software/miniconda3/envs/braker2/bin/
+command = etraining
+
+[gff2gbSmallDNA.pl]
+path = /home/lx_sky6/software/miniconda3/envs/braker2/bin/
+command = gff2gbSmallDNA.pl
+
+[new_species.pl]
+path = /home/lx_sky6/software/miniconda3/envs/braker2/bin/
+command = new_species.pl
+
+[optimize_augustus.pl]
+path = /home/lx_sky6/software/miniconda3/envs/braker2/bin/
+command = optimize_augustus.pl
+
+[hmmsearch]
+path = /home/lx_sky6/software/miniconda3/bin/
+command = hmmsearch
+
+[sepp]
+path = /home/lx_sky6/software/miniconda3/envs/busco5/bin/
+command = run_sepp.py
+
+[prodigal]
+path = /home/lx_sky6/software/miniconda3/envs/busco5/bin/
+command = prodigal
+
+[bbtools]
+path = /home/lx_sky6/software/miniconda3/envs/busco5/bin/
+command = stats.sh
+```
+
+##加入环境变量
+export BUSCO_CONFIG_FILE="/home/lx_sky6/yt/soft/busco-5.4.5/config/config.ini"
+ 
+ ##使用
+ busco -m geno --in /home/lx_sky6/yt/0720_GJ_genome/1-hifiasm/3-run/GJ.hifi_assembled.fasta -o viridiplantae_based --offline -l /home/lx_sky6/yxl/zangyaohongjingtian/annotation/xy/braker/busco_downloads/viridiplantae_odb10 --cpu 40
+ 
+ ##结果
+         C:98.4%[S:91.3%,D:7.1%],F:0.7%,M:0.9%,n:425
+        418     Complete BUSCOs (C)
+        388     Complete and single-copy BUSCOs (S)
+        30      Complete and duplicated BUSCOs (D)
+        3       Fragmented BUSCOs (F)
+        4       Missing BUSCOs (M)
+        425     Total BUSCO groups searched
+ 
+ 
+ 
+缩写	全称	说明	关系
+C	Complete	多少个BUSCO测试基因被覆盖。	C = S + D
+S	single-copy	多少个基因经过比对发现是单拷贝。	-
+D	duplicated	多少个基因经过比对发现包含多拷贝。	-
+F	Fragment	多少个基因经过比对覆盖不完全，只是部分比对上。	-
+M	Miss	没有得到比对结果的基因数	-
+Total	Total	总共测试的基因条目数	Total = C + F + M
+
+ 
+ ##D:7.1%说明存在一定的冗余，后续需要Purge_dups等软件去冗余

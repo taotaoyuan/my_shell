@@ -1,0 +1,64 @@
+for species in $(cat /home/lx_sky6/yt/czx-8.11/12-orthofinder/species.list);
+  do
+   cat /home/lx_sky6/yt/czx-8.11/12-orthofinder/proteins-raw/$species.fa | seqkit seq -n | awk '{print $1}' | sed "s/^/$species-/g" > t1
+   cat /home/lx_sky6/yt/czx-8.11/12-orthofinder/proteins-raw/$species.fa | seqkit seq -s -w 0 > t2
+   paste t1 t2 | seqkit tab2fx | seqkit seq -w 0 > /home/lx_sky6/yt/czx-8.11/12-orthofinder/proteins/$species.fa
+   rm t1 t2
+  done
+
+ for species in $(cat /home/lx_sky6/yt/czx-8.11/12-orthofinder/species.list); do cd-hit -i /home/lx_sky6/yt/czx-8.11/12-orthofinder/$species.fa -o /home/lx_sky6/yt/czx-8.11/12-orthofinder/proteins/$species.fa -c 0.99 -n 5 -M 280000 -d 0 -T 60; done
+
+ sed -i "s/*//g" /home/lx_sky6/yt/czx-8.11/12-orthofinder/proteins/*.fa && sed -i "s/ //g" /home/lx_sky6/yt/czx-8.11/12-orthofinder/proteins/*fa
+
+ rm *fa /home/lx_sky6/yt/12_orthofinder/proteins/*clster
+
+ orthofinder -f /home/lx_sky6/yt/czx-8.11/12-orthofinder/proteins -t 30 -a 30 -S diamond -og
+ extract 2736 single copy orthologs
+ ls /home/lx_sky6/yt/czx-8.11/12-orthofinder/Results_Aug19/Single_Copy_Orthologue_Sequences/ | cut -d "/" -f 3 | sed "s/.fa//g" > /home/lx_sky6/yt/czx-8.11/12-orthofinder/loci.list
+
+for loci in $(cat /home/lx_sky6/yt/czx-8.11/12-orthofinder/tree/loci.list)
+ do
+  cat /home/lx_sky6/yt/czx-8.11/12-orthofinder/Results_Aug19/Single_Copy_Orthologue_Sequences/$loci.fa | seqkit seq -n | cut -d "-" -f 1 > t1
+  cat /home/lx_sky6/yt/czx-8.11/12-orthofinder/Results_Aug19/Single_Copy_Orthologue_Sequences/$loci.fa | seqkit seq -s -w 0 > t2
+  paste t1 t2 | seqkit tab2fx > /home/lx_sky6/yt/czx-8.11/12-orthofinder/tree/0-raw/$loci.fa
+  rm t1 t2
+ done
+
+for gene in $(sed -n '1,3000p' /home/lx_sky6/yt/czx-8.11/12-orthofinder/tree/loci.list); do linsi --auto --thread 60  /home/lx_sky6/yt/czx-8.11/12-orthofinder/tree/0-raw/$gene.fa > /home/lx_sky6/yt/czx-8.11/12-orthofinder/tree/1-mafft/$gene.mafft.fa; done
+
+for gene in $(cat /home/lx_sky6/yt/czx-8.11/12-orthofinder/tree/loci.list); do java -jar  /home/lx_sky6/yt/soft/BMGE/bmge/BMGE-1.12/BMGE.jar -i /home/lx_sky6/yt/czx-8.11/12-orthofinder/tree/1-mafft/$gene.mafft.fa -t AA -of /home/lx_sky6/yt/czx-8.11/12-orthofinder/tree/2-trim/$gene.fas >> /home/lx_sky6/yt/czx-8.11/12-orthofinder/tree/log.trim; done
+
+iqtree -s /home/lx_sky6/yt/czx-8.11/12-orthofinder/tree/3-symtest/FcC_supermatrix.fas -p /home/lx_sky6/yt/czx-8.11/12-orthofinder/tree/3-symtest/FcC_supermatrix_partition.txt --symtest-remove-bad --symtest-pval 0.05 #stop the computation once the symtest finished, p-value can be 0.01-0.1
+cat /home/lx_sky6/yt/czx-8.11/12-orthofinder/tree/3-symtest/FcC_supermatrix_partition.txt.bad.nex | grep "charset" | cut -d " " -f 4 | sed "s/.aa//g" > symtest.loci.list  ##90 loci were removed and 2646 were left
+
+for loci in $(cat /home/lx_sky6/yt/czx-8.11/12-orthofinder/tree/3-symtest/symtest.loci.list); do cp /home/lx_sky6/yt/czx-8.11/12-orthofinder/tree/2-trim/$loci.fas /home/lx_sky6/yt/czx-8.11/12-orthofinder/tree/4-ML/loci; done
+
+echo "U.maydis" > list
+cat /home/lx_sky6/yt/czx-8.11/12-orthofinder/tree/4-ML/*fas | seqkit grep -f /home/lx_sky6/yt/czx-8.11/12-orthofinder/tree/4-ML/list | seqkit seq -u -w 0 > /home/lx_sky6/yt/czx-8.11/12-orthofinder/tree/4-ML/outgroup.fa
+cat /home/lx_sky6/yt/czx-8.11/12-orthofinder/tree/4-ML/*fas | seqkit grep -v -f /home/lx_sky6/yt/czx-8.11/12-orthofinder/tree/4-ML/list | seqkit seq -u -w 0 > /home/lx_sky6/yt/czx-8.11/12-orthofinder/tree/4-ML/ingroup.fa
+cat /home/lx_sky6/yt/czx-8.11/12-orthofinder/tree/4-ML/outgroup.fa /home/lx_sky6/yt/czx-8.11/12-orthofinder/tree/4-ML/ingroup.fa > /home/lx_sky6/yt/czx-8.11/12-orthofinder/tree/4-ML/FcC_supermatrix.fas
+
+iqtree -s /home/lx_sky6/yt/czx-8.11/12-orthofinder/tree/4-ML/FcC_supermatrix.fas -p /home/lx_sky6/yt/czx-8.11/12-orthofinder/tree/4-ML/FcC_supermatrix_partition.txt -m MFP --mset LG --msub nuclear --rclusterf 10 -B 1000 --alrt 1000 -T 60
+
+
+
+
+
+#the universal orthogroups present in all species
+cat ../Orthogroups/Orthogroups.GeneCount.tsv | tail -n +2 | grep -v "        0       " | cut -f 1 > universal_orthogroups.list(3551)
+#universal single-copy orthogroups/genes
+  ls ../Single_Copy_Orthologue_Sequences/*|cut -d '/' -f 3|sed 's/.fa//g' >single-copy.list(2736)
+  for num in $(seq 10); do echo '2736' >> 1-single-copy; done
+#universal multi-copy orthogroups
+  cat universal_orthogroups.list | grep -v -f single-copy.list > multi-copy.list(815)
+#multi-copy genes/orthologs for each species
+  for family in $(cat /home/lx_sky6/yt/czx-8.11/12-orthofinder/Results_Aug19/statistics/multi-copy.list); do cat /home/lx_sky6/yt/czx-8.11/12-orthofinder/Results_Aug19/Orthogroup_Sequences/$family.fa >> /home/lx_sky6/yt/czx-8.11/12-orthofinder/Results_Aug19/statistics/temp; done
+  for species in $(cat /home/lx_sky6/yt/czx-8.11/12-orthofinder/species.list); do grep -c "$species" /home/lx_sky6/yt/czx-8.11/12-orthofinder/Results_Aug19/statistics/temp >> /home/lx_sky6/yt/czx-8.11/12-orthofinder/Results_Aug19/statistics/2-multi-copy; done(10)
+#Number of genes in species-specific orthogroups
+   cat ../Comparative_Genomics_Statistics/Statistics_PerSpecies.tsv | sed -n '10p' | sed 's/Number of genes in species-specific orthogroups\t//g' | sed "s/\t/\n/g" | col -b > 4-species-specific (92 37 26 82 5 32 0 2 100 326)
+#number of genes in the remaining orthogroups
+  cat ../Comparative_Genomics_Statistics/Statistics_PerSpecies.tsv |sed -n '3p'|sed 's/Number of genes in orthogroups\t//g'|sed "s/\t/\n/g" | col -b > num1
+  paste 1-single-copy 2-multi-copy 4-species-specific |sed "s/\t/\+/g"|bc >num2
+  paste num1 num2 | sed "s/\t/-/g" | bc > 5-remaining
+   #Number of unassigned genes
+cat ../Comparative_Genomics_Statistics/Statistics_PerSpecies.tsv | sed -n '4p' | sed 's/Number of unassigned genes\t//g' | sed "s/\t/\n/g" | col -b > 6-unassigned_genes

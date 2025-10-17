@@ -1,0 +1,133 @@
+总体来说分为三大步
+
+##1. 利用rbh的方法是别ortholog
+
+##2. 利用ortholog(每一个ortholog里面只保留物种名)和convgent_1.2.py生成prank文件和01_NodeSeq，02_Trees，03_rate，04_siteFreq文件，其中prank用于后续的pcoc输入，而01_NodeSeq，02_Trees，03_rate，04_siteFreq用于后续的convCal的输入
+
+##3. 利用probCal.py脚本检测趋同信号
+
+## 4. 运行pcoc.1.0.py脚本检测趋同
+
+##假设我们已经完成了前两步，下面进行第四步。
+cd /home/lx_sky6/yt/0729_Carex/20-Conv/5-Converg/05_convCal
+##准备5个文件
+
+##step1: 准备文件(5个)
+cp /home/lx_sky6/yt/script/ZDH_convCal/convCal-master/05_convCal/JTT.mat .
+cp /home/lx_sky6/yt/script/ZDH_convCal/convCal-master/05_convCal/jtt.freq .
+##cp /home/lx_sky6/yt/script/ZDH_convCal/convCal-master/05_convCal/probCal.py . ##统计所有
+##cp /home/lx_sky6/yt/script/conv_motified_script/probCalFgene3sp_zdh.py . ##统计3个目标物种
+cp /home/lx_sky6/yt/script/conv_motified_script/probCal2sp.py . ##两个目标物种
+cp  /home/lx_sky6/yt/script/conv_motified_script//probCal3sp01.py . ##3个物种
+cp ../testGeneList testGeneList
+cp ../02_Trees/ortholog10162.best.fas.phy.ntree ./pseudoroot_mam_tree.txt
+##pseudoroot_mam_tree.txt包含所有节点名称和branch length(从../02_Trees中任选一颗树), 该树必须具有与“../02_Trees/”中的所有树相同的拓扑结构和节点名称
+
+##step2: 运行probCal.py
+##/home/lx_sky6/software/miniconda3/envs/py27/bin环境
+python probCal2sp.py testGeneList pseudoroot_mam_tree.txt 1014
+
+##三个物种
+python2 probCal3sp01.py testGeneList pseudoroot_mam_tree.txt  1213 ##修改脚本中的三个物种
+
+
+##结果文件
+Output of probCal2sp.py:
+[prefix]_results.genes
+##1114_results.genes
+```{张这样}
+ortholog10026.phy       21-Osat 0.0000  2.3588
+ortholog10026.phy       Cchi-Osat       0.0000  9.6087
+ortholog10026.phy       22-Osat 0.0000  1.5856
+ortholog10026.phy       22-Cchi 0.0000  2.4258
+```
+
+Each row is for one gene and one pair of branches (represented by the younger nodes) as the first two columns. The next two columns are number of observed convergence events and expected number of convergence events.
+
+[prefix]_pairwise_res.txt
+##1114_pairwise_res.txt
+```{长这样}
+21-Osat 1       4181.37400813   0.216323
+Cchi-Osat       114     10720.6179157   0.307552
+22-Osat 10      1421.63290544   0.227176
+22-Cchi 47      1643.71399148   0.134286
+```
+
+Each row is for a pair of branches (represented by the younger nodes) as the first column. The next three columns are number of observed convergence events, expected number of convergence events, the phylogenetic distance between two younger nodes of the branch pair (retrieved from a species tree file derived elsewhere). This file sums the convergence metrics up across all genes.
+
+Output of probCal.py reports counts and expectations of convergent + parallel changes, while probCalP.py reports only parallel. Counts and expectations of strict convergent changes can be derived by taking subtractions.
+
+
+##pisson检验和fdr校准 （py_36）
+cat 1114_results.genes |grep 'Carex_breviculmis' |grep 'Achnatherum_splendens' >two_dianzhuan_results.genes ##只跑目标物种，快
+python2 /home/lx_sky6/yt/script/ZDH_scripts/Convergence/poisson_fdr.YT.py two_dianzhuan_results.genes ../convert_paml/ortholog25426.phy
+###三个物种python2  poisson_fdr.YT.py 1213_results.genes  ../convert_paml/ortholog10153.best.fas.phy
+##two_dianzhuan_results.genes目标物种的结果
+##../convert_paml/ortholog25426.phy ##phy格式的序列所在文件夹随意一个phy
+
+##得到two_dianzhuan_results.genes_pvalue和two_dianzhuan_results.genes_pvalue_fdr
+##two_dianzhuan_results.genes_pvalue中的pvalue是未筛选的结果，需要手动筛选小于0.05的结果
+cat two_dianzhuan_results.genes_pvalue|awk '$5<0.05 {print $0}' >two_dianzhuan_results.genes_pvalue0.05
+cat two_dianzhuan_results.genes_pvalue0.05 |awk '{print $1}' |grep -wf - two_dianzhuan_results.genes_pvalue_fdr >two_dianzhuan_results.genes_pvalue0.05_fdr
+##100个趋同基因
+
+##三个物种awk '$5<0.05 {print $0}' 1213_results.genes_pvalue_fdr >1213_results.genes_pvalue0.05_fdr
+##如果使用poisson_test01.py
+python2 poisson_test01.py --i=1213_results.genes --rate=../03_rate/ ##结果只有小于0.05的结果
+
+
+
+##提取趋同位点(py27)
+cat Atap-Fart_results.genes_pvalue0.05_fdr|awk '{print $1}' >Atap-Fart_conv.id ##提取6个趋同的基因id
+##修改probCalFgene_pos_ZDH.py文件的98行                 if 'Carex_breviculmis' not in pairL  or 'Achnatherum_splendens' not in pairL:
+cp /home/lx_sky6/yt/script/conv_motified_script/probCalFgene_pos_ZDH.py .
+python2 probCalFgene_pos_ZDH.py Atap-Fart_conv.id pseudoroot_mam_tree.txt test  ##记得修改里面的物种对
+#Androsace_tapete
+#Fragariastrum_articulatum
+```{结果}
+ortholog1214.best.fas.phy       Atap-Fart       6, 15, 21, 23, 24, 26, 28,      7.0000  0.3275  
+ortholog19956.best.fas.phy      Atap-Fart       18, 87, 95, 133,        4.0000  0.3028  
+ortholog22053.best.fas.phy      Atap-Fart       3, 15, 77, 81, 102, 134, 164, 186,      8.0000  1.8584  
+ortholog4926.best.fas.phy       Atap-Fart       134, 194, 219, 327, 333, 418,   6.0000  0.4292  
+ortholog9556.best.fas.phy       Atap-Fart       33, 50, 56, 68,         4.0000  0.2650 
+```
+
+
+##如果是三个物种趋同
+##cp /home/lx_sky6/yt/script/conv_motified_script/probCalFgene3sp_zdh.py .
+##修改82-84行内容
+ #82 my1 = 'Gyps_himalayensis'
+ #83 my2 = 'Gypaetus_barbatus'
+ #84 my3 = 'Cathartes_aura'
+##python2 probCalFgene3sp_zdh.py tree_conv.id pseudoroot_mam_tree.txt test
+
+##生成test_pairwise_res.txt，test_results.genes，test_results.sites
+cat test_results.genes|awk '{print $1}' |sort -u >test.id
+grep -wf test.id two_dianzhuan_results.genes_pvalue_fdr >two_dianzhuan_results.genes_pvalue_fdr.convergent ##最终的趋同基因位点的Observed convergent site,Expected convergent site, pvalue, FDR
+```
+
+```
+
+
+
+##最后对应的氨基酸位点就说01_nodeseq中的序列+1,因为python是从0开始计算的。
+
+
+##最后提取基因
+sed 's/.best.fas.phy//g' Rjup-Fart_conv.id >conv.od.list
+for id in $(cat conv.od.list);do grep 'Rjup' ../../ortholog/$id.fasta|sed 's/>Rjup-//g' >>Rjup.conv.geneid;done
+##for id in $(cat conv.og.list);do grep '>Achnatherum_splendens' ../../ortholog/$id.fasta|sed 's/>Achnatherum_splendens-//g' >>Aspl.conv.geneid;done
+for id in $(cat Rjup.conv.geneid);do grep -w $id /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/11-eggnog/ID2genename.txt >>Rjup.conv.genename;done
+
+for id in $(cat conv.od.list); do grep -w $id test_results.genes >>conv.od2sites;done
+paste Rjup.conv.genename conv.od2sites >final_geneid2og2sites.txt
+
+##paste Cbre.conv.genename test_results.genes two_herbage_results.genes_pvalue_fdr|awk -F "  " '{print $1"\t"$2"\t"$5"\t"$6"\t"$7"\t"$13}' >final.conv.summary
+
+
+Gyps_himalayensis-Cathartes_aura
+Gypaetus_barbatus-Cathartes_aura
+Gyps_himalayensis-Gypaetus_barbatus
+
+Gyps_himalayensis-Gypaetus_barbatus-Cathartes_aura
+

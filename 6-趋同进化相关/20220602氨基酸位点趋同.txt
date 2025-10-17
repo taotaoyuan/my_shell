@@ -1,0 +1,90 @@
+##输入文件
+orthofiner 找到的单拷贝直系同源基因
+系统发育树
+jones.dat
+
+##1. 序列比对
+cd 00_input_yt
+for id in $(cat ../list); do  linsi --thread 30  $id.fa > $id.mafft.fa; done
+
+##2. paml寻找祖先序列（准备run_paml.py文件）
+cd 01_ancestral_yt
+bash cmd.bash
+##结果生成tree_labeled.nw文件
+##((4_Rwal, 3_Rsac) 6 , (1_Rcre, 2_Rjup) 7 ) 5 ; 
+##可用figtree打开，查看节点代表的支系
+
+##3. 统计并计算趋同位点
+
+##The group file contain one or more lines, each designating a group of branches between which convergence is to be counted and calculated, separated by whitespaces. Use the end point node name as the name of a branch, according the tree_labeled.nw generated in the previous step (note that the number prefix, e.g. "7_" is not needed for a leaf node). Example of a group file: branch_group.list.
+
+##The last command-line parameter can be site or gene, corresponding to the JTT-f(site) and JTT-f(gene) model in the original study, or it can be a frequency vector / matrix file that can be read by numpy.loadtxt.
+
+##准备numpy.loadtxt.，一行代表你想比较的物种或者支系之间趋同(这里我想看Rcre和Rwal, Rsac之间的趋同)
+```
+Rcre 6
+``
+ls *.obsconv.tsv >../obsconv.id
+cat *.obsconv.tsv >../tsv
+paste obsconv.id tsv |grep -v '0   0' >result
+```
+OG0009748.mafft.obsconv.tsv	Rcre,6	1	0	(186_TTSS)	()
+OG0011362.mafft.obsconv.tsv	Rcre,6	1	0	(25_VVAA)	()
+OG0012555.mafft.obsconv.tsv	Rcre,6	1	0	(81_EEDD)	() ##PPR
+OG0014814.mafft.obsconv.tsv	Rcre,6	1	0	(930_TTPP)	() ##BRX
+OG0016551.mafft.obsconv.tsv	Rcre,6	1	0	(350_MMLL)	()
+```
+找到5个基因存在氨基酸位点趋同
+
+
+
+
+
+
+*************************************II***************************11个物种寻找红景天物种趋同
+##1. 准备树文件（树文件必须和序列文件里面的名字保持一致）
+input.tree
+```
+((((((((Rhodiola_sacra,Rhodiola_kirilowii),(Rhodiola_crenulata,Rhodiola_juparensis)),Sedum_album),(Kalanchoe_fedtschenkoi,Kalanchoe_laxiflora)),Arabidopsis_thaliana),Vitis_vinifera),Coptis_chinensis),Oryza_sativa);
+```
+##准备比对的单拷贝文件
+cd ~/yt/20230106_baimaike/0105_YC_hifi/14-orthofinder/0602-conv_cal/0-raw
+ls ../Results_Feb23/Single_Copy_Orthologue_Sequences/*.fa|cut -d '/' -f4 >../OG.list
+for id in $(cat OG.list); do sed 's//-.*/g' ../Results_Feb23/Single_Copy_Orthologue_Sequences/$id >$id;done
+
+
+##序列比对
+for id in $(cat OG.list); do  linsi --thread 30  0-raw/$id > 1-mafft/$id.mafft.fa; done
+cp ~/yt/soft/conv_cal/00_input/jones.dat ../1-mafft/
+
+##2. 寻找祖先序列
+cd 2-ancestral
+cp ~/yt/soft/conv_cal/01_ancestral/run_paml.py .
+cp ~/yt/soft/conv_cal/01_ancestral/cmd.bash .
+
+./run_paml.py ../1-mafft ./ ../1-mafft/input.tree ../1-mafft/jones.dat 30
+```
+((((((((9_Rhodiola_sacra, 8_Rhodiola_kirilowii) 19 , (6_Rhodiola_crenulata, 7_Rhodiola_juparensis) 20 ) 18 , 10_Sedum_album) 17 , (3_Kalanchoe_fedtschenkoi, 4_Kalanchoe_laxiflora) 21 ) 16 , 1_Arabidopsis_thaliana) 15 , 11_Vitis_vinifera) 14 , 2_Coptis_chinensis) 13 , 5_Oryza_sativa) 12 ;
+```
+
+##3. 统计并计算趋同位点
+cd 3-convergence
+```branch_group.list
+19 20
+18 10 21
+```
+cp ~/yt/soft/conv_cal/02-convergence/calc_expconv.py .
+cp ~/yt/soft/conv_cal/02-convergence/cmd.bash .
+
+##./calc_expconv.py ../2_ancestral . ./branch_group.list ../1-mafft/jones.dat site
+python calc_expconv.py ../2-ancestral ./ ./branch_group.list ../1-mafft/jones.dat site
+
+##./calc_expconv.py ../2_ancestral . ./branch_group.list ../1-mafft/jones.dat gene
+python calc_expconv.py ../2-ancestral ./ ./branch_group.list ../1-mafft/jones.dat gene
+
+ls *.obsconv.tsv >../obsconv.id
+cat *.obsconv.tsv >../tsv
+paste obsconv.id tsv |grep -v '0   0' >result
+
+
+

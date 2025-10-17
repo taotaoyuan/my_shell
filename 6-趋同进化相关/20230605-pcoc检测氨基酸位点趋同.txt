@@ -1,0 +1,92 @@
+###参考https://github.com/CarineRey/pcoc
+
+################################
+@@环境：$PATH=/home/lx_sky6/yt/soft/miniconda3/envs/py276/bin/
+输入文件an amino-acid alignment 和a gene tree with values for branch lengths (these values are used by the program)
+##原始树文件：((((Rhodiola_kirilowii,Rhodiola_sacra),(Rhodiola_crenulata,Rhodiola_juparensis)),Arabidopsis_thaliana),Oryza_sativa);
+(Rhodiola_crenulata:0.0099343492,((Rhodiola_sacra:0.0146987882,Rhodiola_kirilowii:0.0152760893)1.000000:0.0016891551,(Oryza_sativa:0.6265469852,Arabidopsis_thaliana:0.4067198329)1.000000:0.3418168282)1.000000:0.0015708639,Rhodiola_juparensis:0.0126158318);
+
+##调用pcoc_det.py($PATH=/home/lx_sky6/yt/soft/miniconda3/envs/py276/bin/)
+conda install -c etetoolkit ete3 ##ete3-3.1.2
+conda install -c anaconda biopython ##biopython-1.68
+conda install pandas ##pandas-0.24.2
+conda install -c bioconda bpp-core bpp-phyl bpp-seq bpp-popgen ##bpp-core-2.4.1, bpp-phyl-2.4.1, bpp-popgen-2.4.1,bpp-seq-2.4.1
+wget https://github.com/BioPP/bppsuite/releases/download/v2.3.2/bppsuite-x86_64-bin-static-2.3.2.tar.gz ##解压加入环境
+################################
+
+##1. 准备研究物种的蛋白序列文件
+#simplify the sequence name
+
+ls 1-proteins-raw/*|sed 's/.fa//g' |sed 's/1-proteins-raw\///g' >species.list
+for species in $(cat species.list); do cat 1-proteins-raw/$species.fa | seqkit seq -n | awk '{print $1}' | sed "s/^/$species-/g" > t1; cat 1-proteins-raw/$species.fa | seqkit seq -s -w 0 > t2; paste t1 t2 | seqkit tab2fx | seqkit seq -w 0 > $species.fa; rm t1 t2; done
+
+#2. remove th redundant protein sequences
+export PATH=/home/lx_sky6/software/miniconda3/bin/:$PATH
+cd /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/14-orthofinder
+for species in $(cat species.list); do cd-hit -i $species.fa -o 2-proteins/$species.fa -c 0.99 -n 5 -M 280000 -d 0 -T 16; done
+##注意用cd-hit过滤（34433）和get_longest_pep.py过滤（27445）的结果不同，自己抉择(以拟南芥测试)
+
+sed -i "s/*//g" 2-proteins/*fa && sed -i "s/ //g" 2-proteins/*fa
+rm *fa 2-proteins/*clstr
+
+##3. delect Orthologue_Sequences
+orthofinder -f 2-proteins -t 20 -a 20 -S diamond -og
+mv 0-raw/OrthoFinder/Results_Jun05/ .
+
+mkdir 1-Single_Copy
+ls ../Results_Jun05/Single_Copy_Orthologue_Sequences/ | cut -d "/" -f 4 | sed "s/.fa//g" > loci.list ####1738个直系同源基因
+
+mkdir 0-raw 1-mafft && cd 0-raw
+for loci in $(cat ../loci.list); do cat ../../Results_Jun05/Single_Copy_Orthologue_Sequences/$loci.fa | seqkit seq -n | cut -d "-" -f 1 > t1;  cat ../../Results_Jun05/Single_Copy_Orthologue_Sequences/$loci.fa | seqkit seq -s -w 0 > t2; paste t1 t2 | seqkit tab2fx > $loci.fa; rm t1 t2; done
+
+
+##4. aligment and trimal 
+for gene in $(cat loci.list); do linsi --thread 30  0-raw/$gene.fa > 1-mafft/$gene.mafft.fa; done
+ls *.fa|sed 's/.mafft.fa//g' >../mafft.list
+
+for gene in $(cat ./loci.list); do java -jar /home/lx_sky6/yt/soft/BMGE/bmge/BMGE-1.12/BMGE.jar -i ./1-mafft/$gene.mafft.fa -t AA -of 2-trim/$gene.fas >> ../log.trim; done
+
+cd 2-trim
+perl /home/lx_sky6/software/FASconCAT-G/FASconCAT-G_v1.05.1.pl -s -l
+mv FcC_* ../3-ML/
+
+## 5. get a ML tree
+cd 3-ML
+#reroot the outgroup as the first taxon in the fas file
+echo 'Oryza_sativa' >list
+cat *fas | seqkit grep -f list | seqkit seq -u -w 0 > outgroup.fa (.fas为FcC_supermatrix.fas)
+cat *fas | seqkit grep -v -f list | seqkit seq -u -w 0 > ingroup.fa
+cat outgroup.fa ingroup.fa > FcC_supermatrix.fas
+rm ingroup* outgroup* list
+iqtree -s FcC_supermatrix.fas -p FcC_supermatrix_partition.txt -m MFP --mset LG --msub nuclear --rclusterf 10 -B 1000 --alrt 1000 -T AUTO 
+
+
+## 6. a gene tree with values for branch lengths (these values are used by the program)
+cp ../1-Single_Copy/3-ML/FcC_supermatrix_partition.txt.treefile .
+##删除后验概率100/100等
+##生成num_tree.pdf文件
+scenario="6,0,1,2,3,4,5"
+for gene in $(cat ../1-Single_Copy/mafft.list); do python /home/lx_sky6/yt/soft/pcoc_zdh/src/pcoc_det.py -t  FcC_supermatrix_partition.txt.treefile -aa ../1-Single_Copy/1-mafft/$gene.mafft.fa -o output_pcoc_det -m "6,0,1,2,3,4,5" -f 0.8; done
+##python /home/lx_sky6/yt/soft/pcoc_zdh/src/pcoc_det.py -t  FcC_supermatrix_partition.txt.treefile -aa ../1-Single_Copy/1-mafft/OG0012460.mafft.fa -o output_pcoc_det -m "6,0,1,2,3,4,5" -f 0.8
+
+
+
+python /home/lx_sky6/yt/soft/pcoc_zdh/src/pcoc_sim.py -t  tree_dir/ -o  output_pcoc_det_sim -m "6,0,1,2,3,4,5" -c 5  -n_sc 1 --pcoc -nb_sampled_couple 10 -n_sites 100
+
+
+##统计趋同的位点和数量
+cd output_pcoc_det
+ls */*filtered_results.tsv |cut -d '/' -f2 >list
+cd ..
+for i in $(cat list);do echo $i>t1; cat */$i|grep -v '^Si'|cut -d '        ' -f1 |tr "\n" " "  >t2; cat */$i|grep -v '^Si'|cut -d '   ' -f1|wc -l >t3; paste t1 t2 t3>>result;done  ##大空格
+less result |cut -d '  ' -f1,3|grep -v '       0'|cut -d '.' -f1|sort -u >../../1-Single_Copy/4-egg/pcoc.id
+
+##提取Rjup的基因做注释，看是什么基因趋同
+for i in $(cat loci.list); do cat 0-raw/$i.fa| sed "s/>Rhodiola_juparensis/>$i-Rhodiola_juparensis/g" >4-egg/$i.fa;done
+cat *.fa >all.fas
+rm *.fa
+cat all.fas |grep '>OG'|sed 's/>//g' >Rjup.list
+seqkit grep -f Rjup.list all.fas  |sed 's/-.*//g' >Rjup.OG.faa
+/home/lx_sky6/yt/soft/eggnog-mapper/emapper.py -i Rjup.OG.faa  --output Rj_annotation -m diamond --cpu 24
+
+

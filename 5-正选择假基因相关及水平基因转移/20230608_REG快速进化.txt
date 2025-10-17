@@ -1,0 +1,73 @@
+##快速进化基因
+# 2，pamlpip_2.3.pl 进行加速进化分析  支模型  （要用paml_2.3.pl）
+##修改np_ =np2 -np1 /lrt = 2*math.fabs(lnL2-lnL1)
+#    perl pamlpip_2.3.a.pl -i=序列文件夹 -t=树文件 -m=Model01ratio -m=Model2RatioBranch
+perl  /home/lx_sky6/czyf/rnaseq_fmj/software/paml_2.3.pl -i=/home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/23-positive_select/SingleCopyCds -t=/home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/23-positive_select/input.tree  -m=Model01ratio -m=Model2RatioBranch
+
+
+##这是我修改过了的
+python /home/lx_sky6/yt/script/positive_select/branch_steve.py ./run_paml prank
+
+awk -F'.' '{print $1}' paml_out.steve |awk '{print $1".fa"}' > REG_list.txt ##578基因
+
+for seq in $(cat REG_list.txt); do grep '>Rjup' ../Results_Mar01/Single_Copy_Orthologue_Sequences/$seq |sed 's/>Rjup-//g'>> RJ_REG_genome_list.txt; done
+
+
+
+1.     枝模型（Branch model）主要用于对系统发育树中不同支系 ω值差异性进行界定，主要有三个模型：
+
+（1）One-ratio model：假设系统发育树中所有支系的  ω 值相等；
+-m=Model01ratio
+（2）Free-ratio model：假设系统发育树中所有支系的 ω 值不相等；
+
+（3）Two-ratio model：假设前景枝和背景枝的ω 值不同
+-m=Model2RatioBranch
+
+3.     枝位点模型 （Branch site model）：主要假设不同氨基酸位点的和不同支系间受的选择压力均存在差异（既考虑位点间也考虑支系间的 ω 值存在差异），共有四个模型Model A、Model B、Model C和Model D，主要参数如下：
+
+（1）Model A (Model 2, NSites=2, ncatG=ignored)
+
+（2）Model B (Model 2, NSites=3, ncatG=ignored)
+
+（3）Model C (Model 3, NSites=2, ncatG=ignored)
+
+（4）Model D (Model 3, NSites=3, ncatG=2 or 3)
+
+
+
+perl /home/lx_sky6/yt/script/positive_select/paml_2.3.pl -i=/home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/chro_assemble_script/ -t= /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/chro_assemble_script/2-positive_select/input.tree  -m=Model01ratio -m=Model2RatioBranch
+
+
+##perl $pamlpip -i=$cds -t=$tree -m=ModelAbranchSite -m=NullModelAbranchSite
+
+##提取REG的基因ID
+cat paml_out.steve|awk '{print $1}'|sed 's/\..*//g' >og.list
+for id in $(cat og.list); do grep 'spl' ../ortholog/$id.fasta|sed 's/>Achnatherum_splendens-//g' >Aspl.REG.id;done
+
+
+##提取w值
+
+for id in $(cat og.list); do grep 'for branches:' run_paml/$id.best.fas.trimal.phy/Model2RatioBranch/mlc.out |cut -d ':' -f2|sed 's/  //g'|sed 's/ /\t/g' >>w-value;done
+paste Aspl.REG.id paml_out.steve w-value|awk '{print $1"\t"$3"\t"$5"\t"$7"\t"$10"\t"$11"\t"$9}'|awk '$6>$5{print $0}' >Aspl_REG.summary
+##自己在开头第一行假如"ID '-ln L (one ratio) '-ln L (two ratio) LRT w(background) w(foreground) P-value"
+
+cat Cbre_REG.summary|awk '{print $1}' >Cbre.REG.id ##更新，去掉不满足条件之后的结果
+
+
+
+##对Pvalue进行FDR矫正
+less Cbre_REG.summary|cut -d '   ' -f7 >pvalue.txt
+library(readr)
+pvalue <- read_csv("/home/lx_sky6/yt/0729_Carex/20-Conv_toplevel/5-REGpvalue.txt", 
+                   col_names = FALSE)
+c=as.vector(unlist(pvalue))
+n=p.adjust(c,method ="BH")
+FDR = list(n)
+FDR=format(FDR,scientific=TRUE)
+write.table(FDR, file = "FDR.txt", sep = ",")
+cat FDR.txt|sed 's/,/\n/g'|sed '1,2d'|sed -r 's/[" ]//g' >FDR.out
+paste pvalue.txt FDR.out >Pvale_FDR.out
+
+##把Gene lnL LRT pvalue FDR 统计到一个表格放论文附表
+cat paml_out.steve|cut -d '	' -f 1,2,4,6 >Gene_lnL1_lnL2_LRT
+paste Gene_lnL1_lnL2_LRT Pvale_FDR.out >final_result.txt

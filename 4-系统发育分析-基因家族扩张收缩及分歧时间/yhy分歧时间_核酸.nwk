@@ -1,0 +1,107 @@
+((AY365193_1_AY365193,FJ529186_1_FJ529186),((((NC_014809_1_NC_014809,(NC_013188_1_NC_013188,NC_012767_1_NC_012767)),(JN398364_1_JN398364,(JN398367_1_JN398367,JN398365_1_JN398365))),((MG722975_1_MG722975,(MG755811_1_MG755811,KP205428_1_KP205428)'>0.17<1.471'),((MK783266_1_MK783266,AB809077_1_AB809077),(MF374632_1_MF374632,DQ632743_1_DQ632743)))),(((KJ577549_1_KJ577549,GQ527172_1_GQ527172)'>0.302<0.608',(DQ399833_1_DQ399833,(KP100301_1_KP100301,KP100300_1_KP100300))),(OM807135_1_OM807135,((NC_022688_1_NC_022688,(AY905542_2_AY905542,(EU672831_1_EU672831,EU266073_1_EU266073))),((Spondylus_varius,MN019127_1_MN019127),(EU023915_1_EU023915,(DQ088274_1_DQ088274,(FJ595959_1_FJ595959,EF473269_1_EF473269))))))'>3.908<4.966')))'<445';
+
+
+for gene in $(sed -n '1,300p' loci.list); do linsi --thread 5  $gene.fas > 1-mafft/$gene.mafft.fa; done
+for gene in $(cat ./loci.list); do java -jar /home/lx_sky6/yt/soft/BMGE/bmge/BMGE-1.12/BMGE.jar -i ./1-mafft/$gene.mafft.fa -t AA -of ./2-trim/$gene.fas >> ../log.trim; done
+cd 2-trim
+perl /home/lx_sky6/software/FASconCAT-G/FASconCAT-G_v1.05.1.pl -s -l
+
+
+
+##1.拿到phylosuite的trimAL裁剪后的文件运用readal转为phylip3.2的格式
+ls trimAL_result/|awk '{print $0}' >temp
+for id in $(cat temp ); do readal -in ./trimAL_result/$id -out ./$id.phy -phylip3.2; done
+##生成 mcmctree 要的特殊序列格式
+cat *.phy >input.phy
+
+##修改配置文件
+------------------------------------------------------
+          seed = -1
+       seqfile = /home/lx_sky6/yt/yhy/mcmc/input.phy
+      treefile = /home/lx_sky6/yt/yhy/mcmc/tree.txt
+       outfile = out.txt
+
+         ndata = 12 ##用到的数据集（比如12个线粒体编码基因）
+       seqtype = 0  * 0: nucleotides; 1:codons; 2:AAs
+       usedata = 3    * 0: no data; 1:seq like; 2:use in.BV; 3: out.BV
+         clock = 2    * 1: global clock; 2: independent rates; 3: correlated rates
+       RootAge =   * safe constraint on root age, used if no fossil for root.
+
+         model = 4    * 0:JC69, 1:K80, 2:F81, 3:F84, 4:HKY85
+         alpha = 0.5    * alpha for gamma rates at sites
+         ncatG = 4    * No. categories in discrete gamma
+
+     cleandata = 0    * remove sites with ambiguity data (1:yes, 0:no)?
+
+       BDparas = 1 1 0.1    * birth, death, sampling
+   kappa_gamma = 6 2      * gamma prior for kappa
+   alpha_gamma = 1 1      * gamma prior for alpha
+
+   rgene_gamma = 2 10 1   * gamma prior for overall rates for genes
+  sigma2_gamma = 1 10 1   * gamma prior for sigma^2     (for clock=2 or 3)
+
+      finetune = 0: .1  .1  .1  .1 .1 .1  * auto (0 or 1) : times, musigma2, rates, mixing, paras, FossilErr
+
+         print = 1
+        burnin = 30000
+      sampfreq = 5
+       nsample = 10000
+
+*** Note: Make your window wider (100 columns) before running the program.
+--------------------------------------------
+##3.运行mcmctree
+mkdir run1
+mcmctree mcmctree.ctl
+##氨基酸这样
+cp ../../../../software/paml4.9j/dat/lg.dat .
+for file in tmp*ctl; do sed -i "s/model = 0/model = 2/g" $file; sed -i "s/aaRatefile = /aaRatefile = lg.dat/g" $file; sed -i "s/method = 0/method = 1/g" $file; done
+for file in tmp*ctl; do baseml $file; cat rst2 >> in.BV; done
+--------------------------------
+seqfile = tmp0018.txt
+treefile = tmp0018.trees
+outfile = tmp0018.out
+noisy = 3
+seqtype = 2
+model = 2
+aaRatefile = lg.dat
+fix_alpha = 0
+alpha = 0.5
+ncatG = 4
+Small_Diff = 0.1e-6
+getSE = 2
+method = 1
+----------------------------------
+
+
+
+##核酸直接这样
+for file in tmp*ctl; do sed -i "s/method = 0/method = 1/g" $file; done
+for file in tmp*ctl; do baseml $file; cat rst2 >> in.BV; done
+
+rm l* out* r* SeedUsed t*
+
+##4.再次运行mcmctree
+将 ctl 控制文件中的 usedata = 3 改为 2，计算分化时间
+将 mcmctree.ctl 和新生成的 in.BV 置于同一文件夹下（run1 和 run2）
+mkdir run2 && cd run2
+cp ../run1/mcmctree.ctl .
+cp ../run1/in.BV .
+mcmctree mcmctree.ctl
+
+##结果
+#NEXUS
+BEGIN TREES;
+
+        UTREE 1 = ((AY365193_1_AY365193: 54.8033, FJ529186_1_FJ529186: 54.8033) [&95%={37.3685, 69.3501}]: 440.1337, ((((NC_014809_1_NC_014809: 16.1113, (NC_013188_1_NC_013188: 0.8041, NC_012767_1_NC_012767: 0.8041) [&95%={0.48254, 1.18302}]: 15.3071) [&95%={10.9444, 20.596}]: 339.3628, (JN398364_1_JN398364: 143.5193, (JN398367_1_JN398367: 86.8271, JN398365_1_JN398365: 86.8271) [&95%={59.2476, 108.651}]: 56.6922) [&95%={98.5844, 177.212}]: 211.9548) [&95%={248.673, 425.032}]: 41.5103, ((MG722975_1_MG722975: 81.8791, (MG755811_1_MG755811: 54.0912, KP205428_1_KP205428: 54.0912) [&95%={37.1597, 67.012}]: 27.7879) [&95%={56.5467, 100.465}]: 139.7273, ((MK783266_1_MK783266: 122.8073, AB809077_1_AB809077: 122.8073) [&95%={84.5382, 152.006}]: 50.2133, (MF374632_1_MF374632: 89.8063, DQ632743_1_DQ632743: 89.8063) [&95%={61.4545, 111.41}]: 83.2143) [&95%={120.065, 209.193}]: 48.5858) [&95%={154.686, 266.606}]: 175.3780) [&95%={278.319, 471.279}]: 94.4769, (((KJ577549_1_KJ577549: 30.3124, GQ527172_1_GQ527172: 30.3124) [&95%={20.4592, 38.2785}]: 21.3113, (DQ399833_1_DQ399833: 3.9869, (KP100301_1_KP100301: 0.2657, KP100300_1_KP100300: 0.2657) [&95%={0.13138, 0.44137}]: 3.7211) [&95%={2.67409, 5.19791}]: 47.6368) [&95%={35.3334, 63.8321}]: 419.5947, (OM807135_1_OM807135: 450.8810, ((NC_022688_1_NC_022688: 139.6430, (AY905542_2_AY905542: 93.4075, (EU672831_1_EU672831: 32.1845, EU266073_1_EU266073: 32.1845) [&95%={21.7931, 40.573}]: 61.2230) [&95%={64.4871, 114.22}]: 46.2355) [&95%={97.2466, 169.507}]: 287.3175, ((Spondylus_varius: 82.6707, MN019127_1_MN019127: 82.6707) [&95%={56.5742, 103.464}]: 139.6448, (EU023915_1_EU023915: 132.5204, (DQ088274_1_DQ088274: 104.0550, (FJ595959_1_FJ595959: 55.1743, EF473269_1_EF473269: 55.1743) [&95%={37.7875, 69.7022}]: 48.8807) [&95%={72.3324, 127.069}]: 28.4654) [&95%={92.2595, 160.681}]: 89.7950) [&95%={154.854, 265.658}]: 204.6452) [&95%={299.35, 499.561}]: 23.9204) [&95%={315.992, 525.543}]: 20.3374) [&95%={329.727, 551.215}]: 20.2429) [&95%={344.428, 574.777}]: 3.4757) [&95%={346.308, 579.906}];
+
+END;
+FigTree.tre (END)
+
+
+
+
+
+
+
+
+

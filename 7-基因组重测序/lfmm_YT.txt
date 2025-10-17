@@ -1,0 +1,712 @@
+##筛选环境因子
+##格式为有列名无行名;如下
+```
+a	b	c	d	e	f	g	h	i	j	k	l	m	n	o	p	q	r	s	t
+15.0218	6.91767	24.5656	760.669	29.548	1.388	28.16	22.1987	5.33867	24.1433	5.33867	1286	185	20	60.7116	60.7116	69	258	17	824
+13.8313	7.816	30.9373	640.846	26.036	0.772	25.264	21.2093	5.302	21.2093	5.302	1095	212	16	76.0623	76.0623	51	595	3	1488
+15.8637	7.72267	24.3004	891.548	31.5	-0.28	31.78	26.608	11.6967	26.608	4.672	1121	190	32	56.3625	56.3625	116	295	84	8
+16.8992	7.62633	24.4027	855.061	32.192	0.94	31.252	21.2927	6.08267	27.1687	6.08267	1245	185	35	48.9481	48.9481	126	257	70	69
+13.4962	10.423	29.0399	994.235	30.132	-5.76	35.892	25.2507	0.65	25.2507	0.65	759	216	9	103.103	103.103	39	343	1	75
+14.1318	10.5097	28.8094	999.374	31.408	-5.072	36.48	24.6773	1.30533	26.086	1.30533	631	176	8	97.3138	97.3138	28	203	3	59
+14.2967	9.284	27.045	959.961	30.296	-4.032	34.328	25.76	2.046	25.76	2.046	812	214	18	93.8005	93.8005	62	294	14	8
+15.0972	9.17767	27.7371	896.596	30.712	-2.376	33.088	25.836	3.60467	25.836	3.60467	1028	194	16	61.9929	61.9929	74	245	37	176
+13.405	9.90067	28.0886	987.854	29.752	-5.496	35.248	25.0487	0.65	25.0487	0.65	831	235	12	102.061	102.061	43	367	3	67
+13.0023	11.11	29.8913	1026.65	29.992	-7.176	37.168	24.94	-0.426	24.94	-0.426	747	229	9	106.729	106.729	32	306	0	217
+```
+
+library(corrplot)
+library(ggplot2)
+library(ggpubr)
+library(readxl)
+
+##bio1 bio2
+## 1   2
+corr <- read_excel("corr.xlsx")
+##计算相关性
+data <- cor (corr, method="pearson")
+##绘图
+corrplot(data)
+##该配色，换形状
+corrplot(data, method = "circle", 
+         tl.col = "black", tl.cex = 1.2, tl.srt = 45)
+corrplot(data, method = "ellipse", 
+         type = "upper",
+         tl.col = "black", tl.cex = 1.2, tl.srt = 45
+)
+
+method = c("circle", "square", "ellipse", "number", "shade", "color", "pie")
+type = c("full", "lower", "upper")
+##组合式，左右展示
+options(repr.plot.width = 60, repr.plot.height = 48)
+corrplot(data, method = "ellipse", type = "upper",
+         tl.col = "black", tl.cex = 0.8, tl.srt = 45,tl.pos = "lt")
+corrplot(data, method = "number", type = "lower",
+         tl.col = "n", tl.cex = 0.8, number.cex = 0.5, tl.pos = "n",
+         add = T)
+
+
+
+
+##maxent根据贡献度筛选环境因子
+##1经纬度
+```
+pop	Long	lat
+Lluc	108.11279	29.8954
+Lluc	105.381111	26.769722
+Lluc	119.8875	31.046389
+Lluc	111.6983	29.41568
+Lluc	118.168056	35.051944
+Lluc	115.167778	35.053889
+Lluc	118.758889	34.121944
+Lluc	113.666944	32.189444
+Lluc	118.66	34.92
+Lluc	117.573889	35.763959
+Lluc	108.073056	29.871667
+Lluc	113.9575	31.19441111
+Lluc	111.853611	26.585278
+```
+##19个环境因子,arcgis转换文asc格式
+```
+参考：https://mp.weixin.qq.com/s/QoY6jb6VJeNcBjBz0swyVQ
+```
+运行maxent生成maxentResults，自己修改一下格式
+```
+	contribution	permutation importance
+bio1	0.0118	0
+bio2	0.1949	0
+bio3	1.5228	3.7784
+bio4	0	0
+bio5	1.3344	0.7668
+bio6	0	0
+bio7	0	0
+bio8	0.6255	1.0627
+bio9	0	0
+bio10	2.1901	1.2639
+bio11	1.5413	0.0985
+bio12	0	0
+bio13	14.3945	26.4042
+bio14	5.6978	4.0214
+bio15	0	0
+bio16	0	0
+bio17	64.1816	47.6071
+bio18	0	0
+bio19	0.6111	4.2332
+bio20	7.6942	10.7638
+```
+最后结合两个结果 ：bio2,bio3,bio5,bio8,bio10,bio13,bio20
+
+
+##lfmm
+
+#setwd("/home/lx_sky6/yt/0723_SC/1-data/lfmm")
+#LFMM运行流程
+library(LEA)
+library(lfmm)
+#vcf to lfmm or geno,不好用
+output = vcf2lfmm("all.LDfilter.vcf")
+output = vcf2lfmm("SNPs_no_missing.vcf")
+output = vcf2geno("all.removeDTH.LDfilter.vcf")
+#ped to lfmm or geno，好用，在服务器中用plink --vcf 60pop.filtered.snp.vcf --allow-extra-chr --recode12 --out for_lfmm --autosome-num 33转换
+##https://www.jianshu.com/p/1ef1f37737a4
+output = ped2lfmm("for_lfmm.ped")
+## number of detected individuals:	60
+## number of detected loci:		13944222
+output = ped2geno("for_lfmm.ped")
+
+##提取环境因子参考https://www.jianshu.com/p/e52c403d9136
+#读取环境因子数据
+##注意你在提取得时候是一个居群提取一个，但是一个居群有5个个体，所以需要将格式对应。一个居群得5个个体都需要一个环境因子，不然报错，也就是有多少个个体吗，环境因子就必须有多少行。
+X = read.env("env2.5.env")
+#读取基因型数据
+Y <- data.table::fread(paste("for_lfmm", ".lfmm",
+                             sep = ""), header = F)
+## Fit an LFMM with K = 4 factors(Admixture得结果)
+mod.lfmm <- lfmm_ridge(Y = Y, 
+                       X = X, 
+                       K = 4)
+
+## Perform association testing using the fitted model:
+pv <- lfmm_test(Y = Y, 
+                X = X, 
+                lfmm = mod.lfmm, 
+                calibrate = "gif")
+
+## Manhattan plot with causal loci shown
+
+pvalues <- pv$calibrated.pvalue
+plot(-log10(pvalues), pch = 19, 
+     cex = .2, col = "grey", xlab = "SNP")
+points(example.data$causal.set[1:5], 
+       -log10(pvalues)[example.data$causal.set[1:5]], 
+       type = "h", col = "blue")
+
+
+# P-value histograms per env. variables
+# Histograms of p-values
+par(mfrow = c(3, 3), mar = c(3.5, 3.5, 3, 0.5),
+    mgp = c(2.5, 0.8, 0))
+for (i in 1:ncol(pvalues)) {
+  hist(pvalues[, i],
+       breaks = 20, xlab = "p-values",
+       xlim = c(0, 1),
+       main = paste("Env. variable ", i, sep = ""),
+       col = "darkgray", border = "darkgray")
+}
+
+# Q-Q plot
+qqplot(rexp(length(pvalues),
+            rate = log(10)),
+       -log10(pvalues),
+       xlab = "Expected quantile",
+       ylab = expression(-log[10] ~ p - values),
+       pch = 19, cex = 0.4)
+abline(0, 1)
+
+# False discovery rate control with q-values  -----------------------------
+pvalues_env1 <- pvalues[, 1]
+qobj <- qvalue::qvalue(pvalues_env1)
+hist(qobj)
+plot(qobj)
+
+# Q-values need to be computed by environmental variable, so let’s define a
+# function that transform p- into p-values by column
+head(pvalues)
+my_qvalue <- function(x) {
+  q <- qvalue::qvalue(x)
+  q <- q$qvalues
+  return(q)
+}
+
+qvalues <- apply(pvalues, 2, my_qvalue)
+head(qvalues)
+
+# Q-value histograms per env. variables
+par(mfrow = c(3, 3), mar = c(3.5, 3.5, 3, 0.5),
+    mgp = c(2.5, 0.8, 0))
+for (i in 1:ncol(qvalues)) {
+  hist(qvalues[, i], breaks = 20, xlab = "q-values",
+       xlim = c(0, 1),
+       main = paste("Env. variable ", i, sep = ""),
+       col = "darkgray", border = "darkgray")
+}
+
+#将qvalues矩阵保存下来，这里得到的是与至少一个环境因子显著相关的SNPs。
+##write.table(pvalues,"pvalues_raw.txt")
+write.table(qvalues,"qvalues_raw.txt")
+##sig_rows <- apply(qvalues[, -1], 1, function(row) any(row < 0.05))
+##qvalues_sig <- qvalues[sig_rows, ]
+##write.table(qvalues_sig, "qvalues_raw.0.05.txt")
+##或者在shell中进行
+awk 'NR>1 {for(i=2;i<=NF;i++) if($i < 0.05) {print; break}}' qvalues_raw.txt > qvalues_raw.0.05.txt
+sed -i 's/["V]//g' qvalues_raw.0.05.txt
+##或者在windows模式下手动去除双引号和V号，得到最终的qvalues_raw.0.05.id.txt
+awk '{print $1}' qvalues_raw.0.05.txt > qvalues_raw.0.05.id.txt
+
+
+
+#注释SNPs参考annova
+得到all.anno.variant_function文件
+
+
+#根据得到的“qvalues_raw.0.05.txt”对应的行数，在“all.anno.variant_function”提取对应的行就得到了SNP的信息
+
+awk 'NR==FNR { lines[$0]; next } FNR in lines' qvalues_raw.0.05.id.txt all.anno.variant_function > extracted_SNP_function_lines.0.05.txt
+
+#得到带有行数的SNP信息
+paste qvalues_raw.0.05.id.txt extracted_SNP_function_lines.0.05.txt > extracted_SNP_function_lines.0.05.line.txt
+
+
+##最终得到 203354个snp涉及44748基因
+
+
+
+
+
+
+#如果要进一步得到每一个环境因子的曼哈顿图
+#提取bio4的qvalues
+awk '{print $5}' qvalues_raw.txt > qvalues_raw_bio4.txt
+手动剔除第一行的“V5”
+#合并对应snp染色体上的id
+paste qvalues_raw_bio4.txt all.anno.variant_function > qvalues_raw_bio4.chrid.txt
+
+awk '$1 < 0.05' qvalues_raw_bio4.chrid.txt > qvalues_raw_bio4.chrid.0.05.txt
+awk '$1 < 0.01' qvalues_raw_bio4.chrid.txt > qvalues_raw_bio4.chrid.0.01.txt
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+##vcf文件转换为RDA输入文件
+VCF="60pop.filtered.snp.vcf"  # 支持gzip压缩的VCF
+OUTPUT="genotype_data.csv"
+
+# 1. 提取样本列表 (用于CSV表头)
+bcftools query -l $VCF | tr '\n' ',' | sed 's/,$//' > samples.csv
+echo -e "SNP_ID,$(cat samples.csv)" > header.csv
+
+# 2. 提取基因型数据并转换为012格式
+bcftools query -f '%ID[\t%GT]\n' $VCF > temp_genotypes.tsv
+
+# 3. 转换基因型编码 (0/0→0, 0/1→1, 1/1→2)
+awk -F'\t' 'BEGIN {OFS="\t"} {
+    for(i=2; i<=NF; i++) {
+        if($i == "0/0") $i = 0
+        else if($i == "0/1" || $i == "1/0") $i = 1
+        else if($i == "1/1") $i = 2
+        else $i = "NA"  # 处理缺失值
+    }
+    print
+}' temp_genotypes.tsv > converted_genotypes.tsv
+
+# 4. 转置矩阵 (行→SNP, 列→样本)
+python /home/lx_sky6/yt/script/zhuanzhi.py < converted_genotypes.tsv > transposed_genotypes.tsv
+
+# 5. 添加表头并转换为CSV
+cat header.csv transposed_genotypes.tsv | tr '\t' ',' > $OUTPUT
+##sed -i '2d' genotype_data.csv $$第二行好像多了一行不存在得，删掉之前检查
+##sed -i 's/SNP_ID,//g' genotype_data.csv
+# 6. 清理临时文件
+rm samples.csv header.csv temp_genotypes.tsv converted_genotypes.tsv transposed_genotypes.tsv
+
+echo "Genotype matrix saved to $OUTPUT"
+
+
+
+
+
+
+
+
+
+
+
+
+
+##准备输入的SNP文件
+```
+# vcf格式文件转换为012格式：vcftools --vcf SNPs.filtered.remove3.vcf.recode.vcf --012 --out SNPs.filtered.remove3.vcf.recode.vcf_012_format
+# awk '{$1="";print $0}' SNPs.filtered.remove3.vcf.recode.vcf_012_format.012 > 012_no_first_row    #第一列为个体的序号，去掉第一列（如本分析中为0~128,实际129个个体）
+# grep -v '#' SNPs.filtered.remove3.vcf.recode.vcf|awk '{print $1"_"$2}' > SNP_prefix  # 提取"染色体_SNP位置"，后续作为每个SNP的命名
+# awk '{printf "%s ", $1} END {printf "\n"}' SNP_prefix > colname   #将列转换为行
+# cat colname 012_no_first_row |sed 's/ /\t/g' > final_used_012_SNPs  #这是最终分析使用的SNPs（012格式）信息文件
+```
+##env
+```
+bio1    bio2    bio3    bio4    bio5    bio6    bio7    bio8    bio9    bio10   bio11   bio12   bio13   bio14   bio15   bio16   bio17   bio18   bio19   elevation
+15.0218 6.91767 24.5656 760.669 29.548  1.388   28.16   22.1987 5.33867 24.1433 5.33867 1286    185     20      60.7116 60.7116 69      258     17      824
+13.8313 7.816   30.9373 640.846 26.036  0.772   25.264  21.2093 5.302   21.2093 5.302   1095    212     16      76.0623 76.0623 51      595     3       1488
+15.8637 7.72267 24.3004 891.548 31.5    -0.28   31.78   26.608  11.6967 26.608  4.672   1121    190     32      56.3625 56.3625 116     295     84      8
+16.8992 7.62633 24.4027 855.061 32.192  0.94    31.252  21.2927 6.08267 27.1687 6.08267 1245    185     35      48.9481 48.9481 126     257     70      69
+13.4962 10.423  29.0399 994.235 30.132  -5.76   35.892  25.2507 0.65    25.2507 0.65    759     216     9       103.103 103.103 39      343     1       75
+14.1318 10.5097 28.8094 999.374 31.408  -5.072  36.48   24.6773 1.30533 26.086  1.30533 631     176     8       97.3138 97.3138 28      203     3       59
+14.2967 9.284   27.045  959.961 30.296  -4.032  34.328  25.76   2.046   25.76   2.046   812     214     18      93.8005 93.8005 62      294     14      8
+
+```
+
+
+
+##RDA
+library(readr)
+library(psych)    # Used to investigate correlations among predictors
+library(vegan)    # Used to run RDA
+library(data.table)
+library(LEA)
+env = fread("env2.5.env")
+##env2_5 <- read_delim("env2.5.env1912", delim = "\t", 
+                     escape_double = FALSE, trim_ws = TRUE, col_names = FALSE)
+##去掉行名
+##env<-env2_5[,2:4]
+
+geno = fread("for_lfmm.lfmm")
+
+library("robustbase")
+library("robust")
+library("qvalue")
+rdadapt<-function(rda,K)
+{
+  loadings<-rda$CCA$v[,1:as.numeric(K)]
+  resscale <- apply(loadings, 2, scale)
+  resmaha <- covRob(resscale, distance = TRUE, na.action= na.omit, estim="pairwiseGK")$dist
+  lambda <- median(resmaha)/qchisq(0.5,df=K)
+  reschi2test <- pchisq(resmaha/lambda,K,lower.tail=FALSE)
+  qval <- qvalue(reschi2test)
+  q.values_rdadapt<-qval$qvalues
+  return(data.frame(p.values=reschi2test, q.values=q.values_rdadapt))
+}
+rda_all <- rda(geno~., env, scale = TRUE)
+# 保留RDA中四个约束轴
+res_rdadapt<-rdadapt(rda_all, 4)
+row.names(res_rdadapt)<-colnames(geno)
+head(res_rdadapt)
+
+# 输出SNP的p值和q值
+write.csv(res_rdadapt,"rda_pvalue.csv")
+
+less -S rda_bio8-10-13-17_pvalue.csv|sed 's/"//g'|sed 's/,/ /g'|awk '$2 <0.05' |cut -f1 >pvalues_raw.0.05.id.txt
+pos <- read.table("qvalues_raw.0.05.id.txt", header = FALSE, stringsAsFactors = FALSE)
+names(pos)
+res_rdadapt_table <- read.csv("rda_bio8-10-13-17_pvalue.csv", header = FALSE)
+head(res_rdadapt_table)
+res_rdadapt_table[, 2] <- as.numeric(as.character(res_rdadapt_table[, 2]))
+rda_sig_pos <- pos$V1[which(res_rdadapt_table[,2]<0.05)]
+head(rda_sig_pos)
+write.csv(rda_sig_pos,"rda_final.pos_0.05.csv")
+
+#rda_sig_pos0.05 <- pos$V1[which(res_rdadapt_table[,2]<0.05)]
+#write.csv(rda_sig_pos0.05,"rda_final.pos_0.05.csv")
+
+##提取基因，以下在linux中
+cat rda_final.pos_0.05.csv|grep -v 'NA'|cut -d ',' -f2 >rda_final.pos_0.05.id
+awk 'NR==FNR { lines[$0]; next } FNR in lines' rda_final.pos_0.01.id  ../lfmm/all.anno.variant_function > extracted_SNP_function_lines.0.05.txt
+
+
+
+##cp
+> summary_result <- summary(rda_all)
+> rda_all.scaling1 <- summary(rda_all, scaling = 2)
+> rda_all.scaling1
+Call:
+rda(formula = geno ~ bio8 + bio10 + bio13 + bio17, data = env,      scale = TRUE) 
+
+Partitioning of correlations:
+              Inertia Proportion
+Total          61.000     1.0000
+Constrained     9.842     0.1613 ##------> 16.13%的SNPs位点与四个bios呈现显著相关性
+Unconstrained  51.158     0.8387
+
+#分别提取前四个RDA轴的解释度（相加为上文的25.53%）
+> summary_result$cont$importance["Proportion Explained", 1:4] * 100
+     RDA1      RDA2      RDA3      RDA4 
+9.0488693 4.0413977 2.4235155 0.6209432
+
+> summary_result$concont
+$importance
+Importance of components:
+                        RDA1   RDA2   RDA3    RDA4
+Eigenvalue            5.5198 2.4653 1.4783 0.37878
+Proportion Explained  0.5608 0.2505 0.1502 0.03848
+Cumulative Proportion 0.5608 0.8113 0.9615 1.00000
+
+> vif.cca(rda_all)
+    bio8    bio10    bio13    bio17 
+2.038182 3.134336 1.183792 2.623750 
+
+> temper <- env%>%select(bio8,bio10)
+> water <- env%>%select(bio13,bio17)
+> vpt <- varpart(env,temper,water)
+> vpt
+Partition table:
+                     Df R.squared Adj.R.squared Testable
+[a+c] = X1            2   0.54649       0.53058     TRUE
+[b+c] = X2            2   0.99764       0.99756     TRUE
+[a+b+c] = X1+X2       4   1.00000       1.00000     TRUE
+Individual fractions                                    
+[a] = X1|X2           2                 0.00244     TRUE ----a，温度的解释度为，
+[b] = X2|X1           2                 0.46942     TRUE----b，降水的解释度为，
+[c]                   0                 0.52814    FALSE----c，温度和环境相关作用的解释度为，
+[d] = Residuals                         0.00000    FALSE
+
+
+##降水设置为控制变量，评估温度与SNPs变化影响的显著性
+> formula_temper <- formula(env ~ bio8 + bio10 + Condition(bio13) + Condition(bio17))
+> anova(rda(formula_temper, data = cbind(temper, water)))
+No residual component
+
+Model: rda(formula = env ~ bio8 + bio10 + Condition(bio13) + Condition(bio17), data = cbind(temper, water))
+         Df Variance F Pr(>F)
+Model     2   5.0504         
+Residual  0   0.0000     
+
+
+##温度设置为控制变量，评估降水与SNPs变化影响的显著性    
+> formula_water <- formula(env ~ Condition(bio8) + Condition(bio10)  + bio13 + bio17)
+> anova(rda(formula_water, data = cbind(temper, water)))
+No residual component
+
+Model: rda(formula = env ~ Condition(bio8) + Condition(bio10) + bio13 + bio17, data = cbind(temper, water))
+         Df Variance F Pr(>F)
+Model     2   970.61         
+Residual  0     0.00
+
+
+
+
+
+
+
+
+
+
+##mantel
+
+
+##fst
+```{unique_pairs.txt}
+CQFD    CQSZ
+CQFD    GZBJ
+CQFD    HBSZ
+CQFD    HBXG
+CQFD    HNCD
+CQFD    HNYZ
+CQFD    JSSQ
+CQFD    JSSY
+CQFD    SDHZ
+CQFD    SDLS
+CQFD    SDTA
+CQFD    ZJHZ
+CQSZ    GZBJ
+CQSZ    HBSZ
+CQSZ    HBXG
+CQSZ    HNCD
+CQSZ    HNYZ
+CQSZ    JSSQ
+CQSZ    JSSY
+CQSZ    SDHZ
+CQSZ    SDLS
+CQSZ    SDTA
+CQSZ    ZJHZ
+GZBJ    HBSZ
+GZBJ    HBXG
+GZBJ    HNCD
+GZBJ    HNYZ
+GZBJ    JSSQ
+```{同时在文件夹下准备以上文件以.pop的文件}
+```
+CQFD.pop
+CQSZ.pop
+GZBJ.pop
+...
+```
+然后运行 bash /home/lx_sky6/yt/script/fst/piliangjisuan_FST.sh
+然后用zhuanhuan_sanjiao_martrix.awk 转换为三角矩阵(记得改里面的输入文件名字),
+##########记得读入R时候删除行名
+
+```{结果}
+Population      CQFD    CQSZ    GZBJ    HBSZ    HBXG    HNCD    HNYZ    JSSQ    JSSY    SDHZ    SDLS    SDTA    ZJHZ
+CQFD    0       0.0131399       0.00619112      0.267616        0.247445        0.248734        0.275673        0.248305        0.24766 0.286139        0.331834        0.265304        0.248266
+CQSZ    0.0131399       0       0.0113926       0.309294        0.294985        0.297134        0.31717 0.295784        0.295202        0.32395 0.387899        0.296634        0.296011
+GZBJ    0.00619112      0.0113926       0       0.291635        0.269079        0.270523        0.302581        0.269907        0.269381	0.311968        0.363112        0.295775        0.270004
+HBSZ    0.267616        0.309294        0.291635        0       0.239446        0.240631        0.294506        0.24004 0.239674        0.347991        0.38901 0.343926        0.239898
+HBXG    0.247445        0.294985        0.269079        0.239446        0       0.0083542       0.278641        0.00801292      0.0074641	0.363325        0.409692        0.368529        0.00861716
+HNCD    0.248734        0.297134        0.270523        0.240631        0.0083542       0       0.280391        0.00882734      0.00902217	0.364692        0.411501        0.367257        0.00902828
+HNYZ    0.275673        0.31717 0.302581        0.294506        0.278641        0.280391        0       0.279568        0.279547        0.353676        0.405087        0.34765 0.279418
+JSSQ    0.248305        0.295784        0.269907        0.24004 0.00801292      0.00882734      0.279568        0       0.00897886      0.363638        0.410066        0.365652        0.00842366
+JSSY    0.24766 0.295202        0.269381        0.239674        0.0074641       0.00902217      0.279547        0.00897886      0       0.363648        0.410101        0.365585        0.00754704
+SDHZ    0.286139        0.32395 0.311968        0.347991        0.363325        0.364692        0.353676        0.363638        0.363648	0       0.365115        0.286874        0.363629
+SDLS    0.331834        0.387899        0.363112        0.38901 0.409692        0.411501        0.405087        0.410066        0.410101	0.365115        0       0.37466 0.410307
+SDTA    0.265304        0.296634        0.295775        0.343926        0.368529        0.367257        0.34765 0.365652        0.365585	0.286874        0.37466 0       0.365982
+ZJHZ    0.248266        0.296011        0.270004        0.239898        0.00861716      0.00902828      0.279418        0.00842366      0.00754704      0.363629        0.410307        0.365982        0
+```
+
+
+
+
+
+
+
+library(geosphere)
+xy <- read.table("pop_coordinates.txt", header=TRUE)
+z2 <- distm(xy[, c("Longitude", "Latitude")]) * 0.001  # 转公里
+write.table(z2, "geo.txt")
+##记得在linux中删掉"符号，并且手动更改行列名，与另外两个表头一致
+```
+	CQFD	CQSZ	GZBJ	HBSZ	HBXG	HNCD	HNYZ	JSSQ	JSSY	SDHZ	SDLS	SDTA	ZJHZ
+CQFD	0	4.653319547	433.4039618	592.5569305	583.3514678	354.6334424	519.8683304	1113.515821	1108.496362	879.9615624	1141.638316	1102.943744	1141.543154
+CQSZ	4.653319547	0	437.8467183	587.9418216	578.937834	351.1744495	518.9202393	1108.89391	1103.843306	875.3557419	1136.988869	1098.303987	1137.324418
+GZBJ	433.4039618	437.8467183	0	1002.727435	968.5680054	686.4463819	644.5042226	1519.512897	1526.510595	1309.595779	1556.424228	1528.288105	1490.592009
+HBSZ	592.5569305	587.9418216	1002.727435	0	113.7174276	360.6186989	645.6018822	521.0454917	524.5405681	346.8804451	553.6982826	536.1354076	603.5805772
+HBXG	583.3514678	578.937834	968.5680054	113.7174276	0	293.4238942	550.4882789	555.117246	580.7630143	442.6804474	602.841042	608.029279	565.7977154
+HNCD	354.6334424	351.1744495	686.4463819	360.6186989	293.4238942	0	314.0356332	847.9259786	872.762997	705.4383919	896.0168335	893.9473214	808.5523368
+HNYZ	519.8683304	518.9202393	644.5042226	645.6018822	550.4882789	314.0356332	0	1066.48845	1115.657982	990.8038257	1129.998884	1153.95943	926.6104258
+JSSQ	1113.515821	1108.89391	1519.512897	521.0454917	555.117246	847.9259786	1066.48845	0	116.5404327	345.2758385	88.99419224	211.8965502	357.1433373
+JSSY	1108.496362	1103.843306	1526.510595	524.5405681	580.7630143	872.762997	1115.657982	116.5404327	0	273.7032137	47.24128314	95.67192673	472.3504448
+SDHZ	879.9615624	875.3557419	1309.595779	346.8804451	442.6804474	705.4383919	990.8038257	345.2758385	273.7032137	0	319.1785838	232.3082691	625.8210686
+SDLS	1141.638316	1136.988869	1556.424228	553.6982826	602.841042	896.0168335	1129.998884	88.99419224	47.24128314	319.1785838	0	136.0715263	444.6449316
+SDTA	1102.943744	1098.303987	1528.288105	536.1354076	608.029279	893.9473214	1153.95943	211.8965502	95.67192673	232.3082691	136.0715263	0	565.71405
+ZJHZ	1141.543154	1137.324418	1490.592009	603.5805772	565.7977154	808.5523368	926.6104258	357.1433373	472.3504448	625.8210686	444.6449316	565.71405	0
+```
+
+
+library(vegan)
+fst <- read.table("fst_matrix.txt", header=TRUE)
+geo <- read.table("geo.txt", header=TRUE)
+env_data <- read.table("env.txt", header=TRUE)
+
+```{env.txt}
+PopName	bio1	bio2	bio3	bio4	bio5	bio6	bio7	bio8	bio9	bio10	bio11	bio12	bio13	bio14	bio15	bio16	bio17	bio18	bio19	elevation
+CQFD	14.8097	6.91333	24.5921	758.683	29.316	1.204	28.112	21.966	5.148	23.908	5.148	1285	185	20	60.4935	60.4935	70	258	16	873
+CQSZ	15.0218	6.91767	24.5656	760.669	29.548	1.388	28.16	22.1987	5.33867	24.1433	5.33867	1286	185	20	60.7116	60.7116	69	258	17	824
+GZBJ	13.8313	7.816	30.9373	640.846	26.036	0.772	25.264	21.2093	5.302	21.2093	5.302	1095	212	16	76.0623	76.0623	51	595	3	1488
+HBSZ	15.0972	9.17767	27.7371	896.596	30.712	-2.376	33.088	25.836	3.60467	25.836	3.60467	1028	194	16	61.9929	61.9929	74	245	37	176
+HBXG	16.3627	8.69067	26.6814	901.249	31.732	-0.84	32.572	25.052	4.90467	27.1053	4.90467	1133	188	23	55.8774	55.8774	100	264	48	40
+HNCD	16.8992	7.62633	24.4027	855.061	32.192	0.94	31.252	21.2927	6.08267	27.1687	6.08267	1245	185	35	48.9481	48.9481	126	257	70	69
+HNYZ	18.3542	7.28233	24.1617	833.557	33.496	3.356	30.14	22.6607	9.82133	28.272	7.82133	1359	210	47	47.89	47.89	187	385	126	101
+JSSQ	14.2967	9.284	27.045	959.961	30.296	-4.032	34.328	25.76	2.046	25.76	2.046	812	214	18	93.8005	93.8005	62	294	14	8
+JSSY	13.4962	10.423	29.0399	994.235	30.132	-5.76	35.892	25.2507	0.65	25.2507	0.65	759	216	9	103.103	103.103	39	343	1	75
+SDHZ	14.1318	10.5097	28.8094	999.374	31.408	-5.072	36.48	24.6773	1.30533	26.086	1.30533	631	176	8	97.3138	97.3138	28	203	3	59
+SDLS	13.405	9.90067	28.0886	987.854	29.752	-5.496	35.248	25.0487	0.65	25.0487	0.65	831	235	12	102.061	102.061	43	367	3	67
+SDTA	13.0023	11.11	29.8913	1026.65	29.992	-7.176	37.168	24.94	-0.426	24.94	-0.426	747	229	9	106.729	106.729	32	306	0	217
+ZJHZ	15.8637	7.72267	24.3004	891.548	31.5	-0.28	31.78	26.608	11.6967	26.608	4.672	1121	190	32	56.3625	56.3625	116	295	84	8
+```
+env_data <- read.table("env.txt", header = TRUE, stringsAsFactors = FALSE)
+
+
+# 3. 标准化环境变量（重要步骤）
+scaled_env <- scale(env_data)
+
+# 4. 计算欧氏距离矩阵
+env_dist <- dist(scaled_env, method = "euclidean")
+
+# 5. 转换为完整对称矩阵
+full_matrix <- as.matrix(env_dist)
+
+# 6. 添加对角线为0（自身距离）
+diag(full_matrix) <- 0
+
+# 7. 创建最终的数据框格式
+distance_df <- as.data.frame(full_matrix) %>%
+        tibble::rownames_to_column("Population") %>%
+        rename_with(~ gsub("\\.", "_", .), .cols = -Population)  # 将点替换为下划线（如果需要）
+
+# 8. 保存结果
+write.table(distance_df, "environmental_distance_matrix.txt", 
+            sep = "\t", quote = FALSE, row.names = FALSE)
+
+
+
+
+
+
+```{R}
+
+mantel(fst, geo)   # 检验遗传-地理距离相关性
+mantel(fst, env_dist)  # 检验遗传-环境距离相关性
+
+> mantel(xdis = env_dist, ydis = fst_tmp, method = "spearman", permutations = 999, na.rm = TRUE) 
+
+Mantel statistic based on Spearman's rank correlation rho 
+
+Call:
+mantel(xdis = env_dist, ydis = fst_tmp, method = "spearman",      permutations = 999, na.rm = TRUE) 
+
+Mantel statistic r: 0.1323 
+      Significance: 0.208 
+
+Upper quantiles of permutations (null model):
+  90%   95% 97.5%   99% 
+0.221 0.286 0.340 0.410 
+Permutation: free
+Number of permutations: 999
+
+
+
+> mantel(xdis = geo, ydis = fst_tmp, method = "spearman", permutations = 999, na.rm = TRUE) 
+
+Mantel statistic based on Spearman's rank correlation rho 
+
+Call:
+mantel(xdis = geo, ydis = fst_tmp, method = "spearman", permutations = 999,      na.rm = TRUE) 
+
+Mantel statistic r: 0.02022 
+      Significance: 0.415 
+
+Upper quantiles of permutations (null model):
+  90%   95% 97.5%   99% 
+0.168 0.246 0.300 0.338 
+Permutation: free
+Number of permutations: 999
+
+
+> mantel.partial(xdis = env_dist, ydis = fst_tmp,      zdis = geo, method = "spearman", permutations = 999,      strata = NULL, na.rm = FALSE, parallel = getOption("mc.cores")) 
+
+Partial Mantel statistic based on Spearman's rank correlation rho 
+
+Call:
+mantel.partial(xdis = env_dist, ydis = fst_tmp, zdis = geo, method = "spearman",      permutations = 999, strata = NULL, na.rm = FALSE, parallel = getOption("mc.cores")) 
+
+Mantel statistic r: 0.182 
+      Significance: 0.141 
+
+Upper quantiles of permutations (null model):
+  90%   95% 97.5%   99% 
+0.215 0.295 0.356 0.408 
+Permutation: free
+Number of permutations: 999
+
+
+
+
+
+###2、partial mantel 控制地理距离，检测：环境距离 vs. 遗传距离
+mantel.partial(env_dist, fst, geo, method ="spearman", permutations=999,strata = NULL, na.rm = FALSE, parallel = getOption("mc.cores"))
+
+Partial Mantel statistic based on Spearman's rank correlation rho 
+
+Call:
+mantel.partial(xdis = env_dist, ydis = fst, zdis = geo, method = "spearman",      permutations = 999, strata = NULL, na.rm = FALSE, parallel = getOption("mc.cores")) 
+
+Mantel statistic r: 0.1273 
+      Significance: 0.207 
+
+Upper quantiles of permutations (null model):
+  90%   95% 97.5%   99% 
+0.214 0.265 0.305 0.385 
+Permutation: free
+Number of permutations: 99
+
+
+
+
+#partial mantel 控制环境距离，检测：地理距离 vs. 遗传距离
+mantel.partial(geo, fst, env_dist, method ="spearman", permutations=999,strata = NULL, na.rm = FALSE, parallel = getOption("mc.cores"))
+
+Partial Mantel statistic based on Spearman's rank correlation rho 
+
+Call:
+mantel.partial(xdis = geo, ydis = fst, zdis = env_dist, method = "spearman",      permutations = 999, strata = NULL, na.rm = FALSE, parallel = getOption("mc.cores")) 
+
+Mantel statistic r: -0.08177 
+      Significance: 0.699 
+
+Upper quantiles of permutations (null model):
+  90%   95% 97.5%   99% 
+0.186 0.242 0.291 0.327 
+Permutation: free
+Number of permutations: 999
+
+
+
+
+#partial mantel 控制地理距离，检测：环境距离 vs. 遗传距离
+mantel.partial(env_dist, fst, geo, method ="spearman", permutations=999,strata = NULL, na.rm = FALSE, parallel = getOption("mc.cores"))
+
+Partial Mantel statistic based on Spearman's rank correlation rho 
+
+Call:
+mantel.partial(xdis = env_dist, ydis = fst, zdis = geo, method = "spearman",      permutations = 999, strata = NULL, na.rm = FALSE, parallel = getOption("mc.cores")) 
+
+Mantel statistic r: 0.1273 
+      Significance: 0.202 
+
+Upper quantiles of permutations (null model):
+  90%   95% 97.5%   99% 
+0.213 0.275 0.336 0.402 
+Permutation: free
+Number of permutations: 999
+
+
+```

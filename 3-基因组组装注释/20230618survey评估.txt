@@ -1,0 +1,99 @@
+##survey评估
+##方法1:jellyfish + genomescope
+cd /home/lx_sky6/yt/2023_0503survey
+##用21mer计数
+/home/lx_sky6/yt/soft/miniconda3/envs/python3.9/bin/jellyfish count  -m 21 -s 10G -t 20 -o GJ_21mer_out  -C  <(zcat Unknown_BI025-01R0002_good_1.fq.gz) <(zcat Unknown_BI025-01R0002_good_2.fq.gz)
+##-C 参数是强烈建议加上的，表示统计正负链
+
+##统计频数分布
+/home/lx_sky6/yt/soft/miniconda3/envs/python3.9/bin/jellyfish  histo -t 10 GJ_21mer_out > GJ_reads.histo
+
+##genomescope绘图
+Rscript /home/lx_sky6/yt/soft/genomescope-master/genomescope.R GJ_reads.histo 21 150 GJ
+
+##2. genomescope2 （git clone https://github.com/tbenavi1/genomescope2.0.git） 在~/software/miniconda3/bin/环境下面
+r中安装r-minpack.lm r-argparse
+Rscript install.R
+Rscript /home/lx_sky6/yt/soft/genomescope2.0-master/genomescope.R  -p 2 -m 2000000000 -i GJ_reads.histo -k 21  -o GJ_2.0
+
+##方法2:kmc + genomescope2
+export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/python3.9/bin/:$PATH
+mkdir tmp
+ls *.fastq.gz > read.list
+/home/lx_sky6/yt/soft/miniconda3/envs/python3.9/bin/kmc -k 19 -t 20 -m 64 -ci 2 -cs 100000 read.list kmcdb tmp #计算k-mer频率
+/home/lx_sky6/yt/soft/KMC/bin/kmc_tools transform kmcdb histogram sample.histo -cx10000 #生成k-mer直方图
+
+##方法三：利用ccs数据计算
+export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/python3.9/bin/$PATH
+
+cd /home/lx_sky6/yt/0720_GJ_genome/0-survey/1-jellyfish
+/home/lx_sky6/yt/soft/miniconda3/envs/python3.9/bin/jellyfish count  -m 21 -s 2G -t 20 -o GJccs_21mer_out /data/0.user_data/lx_sky6/yt/GJ_ccs/BMK230614-BL070-01P0001/cell/BMK230614-BL070-01P0001.ccs.fastq
+/home/lx_sky6/yt/soft/miniconda3/envs/python3.9/bin/jellyfish  histo -t 20 GJccs_21mer_out > GJccs_reads.histo
+Rscript /home/lx_sky6/yt/soft/genomescope2.0-master/genomescope.R  -p 2 -m 2000000000 -i GJ_reads.histo -k 21  -o GJ_2.0
+
+
+
+##方法3:GCE （靠谱）
+GCE
+cd /home/lx_sky6/yt/0720_GJ_genome/0-survey
+##k-mer频数统计
+/home/lx_sky6/yt/soft/GCE/gce-1.0.2/kmerfreq -k 17 -t 40  -p GJ -w 0 reads.list
+##获取k-mer总数
+less GJ.kmer.freq.stat | grep "#Kmer indivdual number"
+#Kmer indivdual number: 21891721204
+##获取k-mer深度分布表
+less GJ.kmer.freq.stat | perl -ne 'next if(/^#/ || /^\s/); print; ' | awk '{print $1"\t"$2}' > GJ.kmer.freq.stat.2colum
+
+##对于不能判断纯合还是杂合的数据，可以先运行纯合模式，获得初始峰值(raw_peak)，即k-mer的期望深度，用作-c参数。然后再用-c参数和-H 1参数运行杂合模式。最后比较两种模式的结果，从而判断哪种更适用当前数据。
+##纯合模式
+/home/lx_sky6/yt/soft/GCE/gce-1.0.2/gce -f GJ.kmer.freq.stat.2colum -g 21891721204 > gce.table  2>gce.log
+
+```{log}
+Possible peaks including: 19	46	118	213	329	453	543	564	632	768	892	1106	1123	1138	1160	1250	1370	1402
+the unique peak is 46
+For F(x):
+Possible peaks including: 50	126	176	228	453	499	543	564	632	768	815	892	1106	1123	1138	1160	1236	1250	1370	1402
+the unique peak is 50
+
+Final estimation table:
+raw_peak	effective_kmer_species	effective_kmer_individuals	coverage_depth	genome_size	a[1]	b[1]
+46	176318614	20266265658	46.7154	4.33824e+08	0.803016	0.368076
+
+Discrete mode estimation finished!
+```
+
+##杂合模式
+/home/lx_sky6/yt/soft/GCE/gce-1.0.2/gce -f GJ.kmer.freq.stat.2colum -g 21891721204 -H 1 -c 50 > gce2.table
+```
+max peak is unique peak!
+for hybrid: a[1/2]=0.276254 a1=0.421156
+kmer-species heterozygous ratio is about 0.160264
+for hybrid: b[1/2]=0.0988809 b1=0.224359
+kmer-individual heterozygous ratio is about 0.052012
+
+Final estimation table:
+raw_peak	effective_kmer_species	effective_kmer_individuals	coverage_depth	genome_size	a[1/2]	a[1]	b[1/2]	b[1]
+38	183709992	20377413483	44.9873	4.52959e+08	0.276254	0.421156	0.0988809	0.224359
+
+Discrete mode estimation finished!
+```
+
+genocome = effective_kmer_individuals/coverage_depth
+=20377413483/44.9873
+=452Mb
+杂合率=a[1/2]/ (2-a[1/2])
+= 0.276254/(2-0.276254)
+
+重复序列的含量=1- b[1/2] -b[1] =0.6767601000000001
+
+
+## R绘制所有的频数分布
+library(graphics)
+kmer <- read.table('GJ_reads.histo')
+kmer1 <- subset(kmer, V1 >=5 & V1 <=150)
+kmer2 <- subset(kmer, V2 <=1e+8)
+Frequency <- kmer1$V1
+Number <- kmer2$V2
+png('kmer_plot.png')
+plot(Frequency, Number, type = 'l', col = 'blue')
+dev.off()

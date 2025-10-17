@@ -1,0 +1,309 @@
+# install.packages("remotes")
+# remotes::install_github("vegandevs/vegan")
+# install.packages('robustbase')
+# install.packages('robust')
+# install.packages('qvalue')
+
+
+library(robustbase)
+library(robust)
+library(qvalue)
+library(tidyverse)
+library(dplyr)
+library(vegan)
+library(reshape2)
+#library(unlist)
+
+
+setwd('/public/lx_sky/ayu/RDA')
+
+
+
+####################文件准备######################
+
+
+# 1：   文件处理与准备，在linux中完成。依次运行以下命令即可
+
+# vcf格式文件转换为012格式：vcftools --vcf SNPs.filtered.remove3.vcf.recode.vcf --012 --out SNPs.filtered.remove3.vcf.recode.vcf_012_format
+# awk '{$1="";print $0}' SNPs.filtered.remove3.vcf.recode.vcf_012_format.012 > 012_no_first_row    #第一列为个体的序号，去掉第一列（如本分析中为0~128,实际129个个体）
+# grep -v '#' SNPs.filtered.remove3.vcf.recode.vcf|awk '{print $1"_"$2}' > SNP_prefix  # 提取"染色体_SNP位置"，后续作为每个SNP的命名
+# awk '{printf "%s ", $1} END {printf "\n"}' SNP_prefix > colname   #将列转换为行
+# cat colname 012_no_first_row |sed 's/ /\t/g' > final_used_012_SNPs  #这是最终分析使用的SNPs（012格式）信息文件
+
+
+
+# 2:   气候因子的自相关分析，两两环境因子计算相关性，|r|>0.7的视为自相关，保留其中一个即可。（在此不做阐述）
+
+
+# 3：  最终的气候因子文件（见下文“my_bios.txt”）
+
+
+###################################RDA分析###############################################
+
+
+
+#导入snp数据
+library(readr)
+genodata <- read_table2('final_used_012_SNPs')
+
+
+library(readr)
+genodata_test <- read_table2('test_1000SNPs')
+
+
+##检查一下首列和末列【必做，尤其是最后一列可能为空，需要删除掉】
+genodata[,1:1]              #检查第一列：正常
+genodata[,3440424:3440424]  #检查最后列：末列是空的
+genodata[,3440423:3440423]  #倒数第二列：是正常的
+
+geno<-genodata[,-c(3440424:3440424)]  #删除末列
+
+
+#  导入环境因子数据
+library(readr)
+envdata<- read_table2('my_bios.txt')
+
+#  挑选自己BIo，提取bio
+env<-envdata%>%select(,bio4,bio5,bio12,bio14)
+
+
+
+
+#运行RDA程序
+rda_all <- rda(geno~., env, scale = FALSE)
+
+
+#利用以下整合的函数，求取每个SNP的pvalue，这里是定义函数：
+rdadapt<-function(rda,K)
+{
+  loadings<-rda$CCA$v[,1:4]   #1:N，这里N更改为环境因子的数目
+  resscale <- apply(loadings, 2, scale)
+  resmaha <- covRob(resscale, distance = TRUE, na.action= na.omit, estim="pairwiseGK")$dist
+  lambda <- median(resmaha)/qchisq(0.5,df=K)
+  reschi2test <- pchisq(resmaha/lambda,K,lower.tail=FALSE)
+  qval <- qvalue(reschi2test)
+  q.values_rdadapt<-qval$qvalues
+  return(data.frame(p.values=reschi2test, q.values=q.values_rdadapt))
+}
+
+
+# 使用上述函数，保留RDA中N个约束轴：N建议为环境因子的数目
+res_rdadapt<-rdadapt(rda_all, 4)
+row.names(res_rdadapt)<-colnames(geno)
+head(res_rdadapt)  #查看运行成功没有
+
+
+
+#对q值进行分组统计
+res_rdadapt_group<-res_rdadapt%>%mutate(direction=if_else(res_rdadapt$q.value<0.05,'sig','null'))
+
+
+
+####统计q-value小于0.05的SNP
+group_by(res_rdadapt_group,direction) %>%
+  summarise(count=n())
+# direction     count
+# * <chr>       <int>
+#   1 null      3353132
+#   2 sig       87291
+
+
+# 输出SNP的p值和q值
+write.csv(res_rdadapt,"rda_SNP_pvalue_new.csv")
+
+# 对RDA的结果进行汇总
+summary_result <- summary(rda_all)
+
+
+
+
+
+#如果对排序样方之间的距离更感兴趣，或者大多数解释变量为因子类型，则考虑I型标尺 scaling = 1；
+
+#如果对变量之间的相关关系更感兴趣，则考虑II型标尺scaling = 2。
+rda_all.scaling1 <- summary(rda_all, scaling = 2)
+
+rda_all.scaling1
+
+#结果如下
+# Call:
+#   rda(formula = geno ~ bio4 + bio5 + bio12 + bio14, data = env,      scale = FALSE) 
+# 
+# Partitioning of variance:
+#   Inertia Proportion
+# Total         1794766     1.0000
+# Constrained    458115     0.2553 ------> 25.53%的SNPs位点与四个bios呈现显著相关性
+# Unconstrained 1336651     0.7447
+
+
+
+
+
+#分别提取前四个RDA轴的解释度（相加为上文的25.53%）
+summary_result$cont$importance["Proportion Explained", 1:4] * 100
+##结果：
+# RDA1      RDA2      RDA3      RDA4 
+# 16.936481  4.291033  2.616384  1.681175 
+
+
+summary_result$concont
+#分别提取前四个RDA轴（占100%中多少，相加为100%）：
+# $importance
+# Importance of components:
+#   RDA1      RDA2      RDA3      RDA4
+# Eigenvalue            3.040e+05 7.701e+04 4.696e+04 3.017e+04
+# Proportion Explained  6.635e-01 1.681e-01 1.025e-01 6.586e-02  #### 这一行数值
+# Cumulative Proportion 6.635e-01 8.316e-01 9.341e-01 1.000e+00
+
+
+RsquareAdj(rda_all)  ###查看R2和adjusted R2
+# $r.squared
+# [1] 0.2552507
+# 
+# $adj.r.squared
+# [1] 0.2312266
+
+
+
+#计算每个气候bio的方差膨胀因子（需小于10，说明因子间无共线性）
+vif.cca(rda_all)
+# bio4     bio5    bio12    bio14 
+  # 1.039647 1.358205 1.541513 1.315270 
+
+
+
+##计算温度和降水两个环境因子对SNP变化的解释度
+temper <- env%>%select(bio4,bio5)
+water <- env%>%select(bio12,bio14)
+vpt <- varpart(env,temper,water)
+# [a] = X1|X2           2                 0.05183     TRUE----a，温度的解释度为，
+# [b] = X2|X1           2                 0.78920     TRUE----b，降水的解释度为，
+# [c]                   0                 0.15897    FALSE----c，温度和环境相关作用的解释度为，
+# 
+# Partition table:
+#   Df R.squared Adj.R.squared Testable
+# [a+c] = X1            2   0.22313       0.21080     TRUE
+# [b+c] = X2            2   0.94898       0.94817     TRUE
+# [a+b+c] = X1+X2       4   1.00000       1.00000     TRUE
+
+
+
+##降水设置为控制变量，评估温度与SNPs变化影响的显著性
+formula_temper <- formula(env ~ bio4 + bio5 + Condition(bio12) + Condition(bio14))
+anova(rda(formula_temper, data = cbind(temper, water)))
+# Df Variance F Pr(>F)
+# Model     2   1975.5         
+# Residual  0      0.0  
+
+##温度设置为控制变量，评估降水与SNPs变化影响的显著性
+formula_water <- formula(env ~ Condition(bio4) + Condition(bio5)  + bio12 + bio14)
+anova(rda(formula_water, data = cbind(temper, water)))
+# Df Variance F Pr(>F)
+# Model     2    30083         
+# Residual  0        0   
+
+
+############################## 可不做 #############################
+formula_all <- formula(env ~ bio4 + bio5 + bio12 + bio14)
+summary(aov(rda(formula_all, data = env)))
+
+
+
+summary(rda_all)
+
+
+## 绘图数据提取  -----可不做
+s.RDA=rda_all$CCA$u # 提取样本特征值
+s.RDA
+e.RDA=rda_all$CCA$v # 提取物种特征值
+e.RDA # 可执行选取排序轴绘制散点图
+env.RDA=rda_all$CCA$biplot # 提取环境因子特征值
+env.RDA
+
+
+
+# 检查环境因子相关性
+## 整个环境因子对群落变化相关性的显著性
+RDA.perm=permutest(rda_all,permu=999)
+RDA.perm
+###################结果如下：
+# Permutation test for rda under reduced model 
+# 
+# Permutation: free
+# Number of permutations: 999
+# 
+# Model: rda(formula = geno ~ bio4 + bio5 + bio12 + bio14, data = env,
+#            scale = FALSE)
+# Permutation test for all constrained eigenvalues
+# Df Inertia      F Pr(>F)    
+# Model      4  458115 10.625  0.001 ***
+#   Residual 124 1336651                  
+#  
+# ---Signif. codes:  0 ‘***’ 0.001 ‘**’ 0.01 ‘*’ 0.05 ‘.’ 0.1 ‘ ’ 1
+
+
+
+## 检查每个环境因子与群落变化的相关性
+RDA.env=envfit(rda_all,env,permu=999)
+RDA.env
+################结果如下：
+
+# RDA1     RDA2     r2 Pr(>r)    
+# bio4   0.64171  0.76695 0.1714  0.001 ***
+#   bio5   0.88199  0.47128 0.3968  0.001 ***
+#   bio12  0.95852 -0.28503 0.9092  0.001 ***
+#   bio14  0.86192 -0.50704 0.1364  0.001 ***
+#   ---
+#   Signif. codes:  0 ‘***’ 0.001 ‘**’ 0.01 ‘*’ 0.05 ‘.’ 0.1 ‘ ’ 1
+# Permutation: free
+# Number of permutations: 999
+# 
+
+
+#anova_result <- anova(rda_all, by = "terms")
+
+
+
+
+# 数据量太大时，谨慎绘图，会卡很久
+ggplot() +
+  geom_line(aes(x=c(1:length(rda_all$CCA$eig)), y=as.vector(rda_all$CCA$eig)), linetype="dotted", size = 1.5, color="darkgrey") +
+  geom_point(aes(x=c(1:length(rda_all$CCA$eig)), y=as.vector(rda_all$CCA$eig)), size = 3, color="darkgrey") +
+  scale_x_discrete(name = "Ordination axes", limits=c(1:9)) +
+  ylab("Inertia") +
+  theme_bw()
+
+
+#正常代码
+plot(rda_all, scaling = 2, main = 'II型标尺', display = c('wa', 'sp', 'cn'))
+
+#展示个体排布编号
+plot(rda_all, scaling = 2, main = 'II型标尺', display = c('wa',  'cn'))
+
+
+#展示个体排布位置
+plot(rda_all, scaling = 2, main = 'II型标尺', display = c('wa', 'sp'))
+
+#关注一下下面这个绘图
+plot(rda_all, scaling = 2, main = 'II型标尺', display = c('sp', 'cn'))
+
+#也可以用ggplot
+ggplot() +
+  geom_point(aes(x=rda_all$CCA$v[,1], y=rda_all$CCA$v[,2]), col = "gray86") +
+  geom_point(aes(x=rda_all$CCA$v[which(res_rdadapt[,1] < 0.05),1], y=rda_all$CCA$v[which(res_rdadapt[,1] < 0.05),2]), col = "orange") +
+  geom_segment(aes(xend=rda_all$CCA$biplot[,1]/60, yend=rda_all$CCA$biplot[,2]/60, x=0, y=0), colour="black", size=0.5, linetype=1, arrow=arrow(length = unit(0.02, "npc"))) +
+  geom_text(aes(x=1.2*rda_all$CCA$biplot[,1]/60, y=1.2*rda_all$CCA$biplot[,2]/60, label = colnames(env))) +
+  xlab("RDA 1") + ylab("RDA 2") +
+  theme_bw() +
+  theme(legend.position="none")
+
+
+
+
+
+
+
+
+loadings <- scores(rda_all, display = "species", choices = 1:4)
+
+p_values <- apply(loadings, 2, function(x) summary(lm(x ~ env))$coefficients[,4])

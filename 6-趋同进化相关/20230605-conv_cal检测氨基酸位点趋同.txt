@@ -1,0 +1,84 @@
+conv_cal软件检测氨基酸位点趋同
+
+##准备文件
+1.Sequence alignment file of fasta format that PAML can accept.
+2. A .dat file defining the amino acid substitution model used by PAML(json.dat)
+3. A newick style tree file describing the phylogeny of all species concerned.
+######################
+```树文件
+((((Rhodiola_kirilowii,Rhodiola_sacra),(Rhodiola_crenulata,Rhodiola_juparensis)),Arabidopsis_thaliana),Oryza_sativa);
+```
+
+########################
+
+##1. 准备研究物种的蛋白序列文件
+#simplify the sequence name
+ls 1-proteins-raw/*|sed 's/.fa//g' |sed 's/1-proteins-raw\///g' >species.list
+for species in $(cat species.list); do cat 1-proteins-raw/$species.fa | seqkit seq -n | awk '{print $1}' | sed "s/^/$species-/g" > t1; cat 1-proteins-raw/$species.fa | seqkit seq -s -w 0 > t2; paste t1 t2 | seqkit tab2fx | seqkit seq -w 0 > $species.fa; rm t1 t2; done
+
+#2. remove th redundant protein sequences
+export PATH=/home/lx_sky6/software/miniconda3/bin/:$PATH
+cd /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/14-orthofinder
+for species in $(cat species.list); do cd-hit -i $species.fa -o 2-proteins/$species.fa -c 0.99 -n 5 -M 280000 -d 0 -T 16; done
+##注意用cd-hit过滤（34433）和get_longest_pep.py过滤（27445）的结果不同，自己抉择(以拟南芥测试)
+
+sed -i "s/*//g" 2-proteins/*fa && sed -i "s/ //g" 2-proteins/*fa
+rm *fa 2-proteins/*clstr
+
+##3. delect Orthologue_Sequences
+orthofinder -f 2-proteins -t 20 -a 20 -S diamond -og
+mv 0-raw/OrthoFinder/Results_Jun05/ .
+
+mkdir 1-Single_Copy
+ls ../Results_Jun05/Single_Copy_Orthologue_Sequences/ | cut -d "/" -f 4 | sed "s/.fa//g" > loci.list ####1738个直系同源基因
+
+mkdir 0-raw 1-mafft && cd 0-raw
+for loci in $(cat ../loci.list); do cat ../../Results_Jun05/Single_Copy_Orthologue_Sequences/$loci.fa | seqkit seq -n | cut -d "-" -f 1 > t1;  cat ../../Results_Jun05/Single_Copy_Orthologue_Sequences/$loci.fa | seqkit seq -s -w 0 > t2; paste t1 t2 | seqkit tab2fx > $loci.fa; rm t1 t2; done
+
+##4. aligment and trimal 
+for gene in $(cat loci.list); do linsi --thread 30  0-raw/$gene.fa > 1-mafft/$gene.mafft.fa; done
+
+for gene in $(cat ./loci.list); do java -jar /home/lx_sky6/yt/soft/BMGE/bmge/BMGE-1.12/BMGE.jar -i ./1-mafft/$gene.mafft.fa -t AA -of 2-trim/$gene.fas >> ../log.trim; done
+
+cd 2-trim
+perl /home/lx_sky6/software/FASconCAT-G/FASconCAT-G_v1.05.1.pl -s -l
+mv FcC_* ../3-ML/ 
+
+
+##5. Inference of ancestral sequences and parameters by PAML
+cd 3-conv_cal/01_ancestral/
+cp /home/lx_sky6/software/paml4.9j/dat/jones.dat .
+cp /home/lx_sky6/yt/soft/conv_cal/01_ancestral/run_paml.py .
+cp /home/lx_sky6/yt/soft/conv_cal/01_ancestral/cmd.bash .
+##修改cmd.bash为一下内容
+./run_paml.py /home/lx_sky6/yt/99-all_test/1-Single_Copy/1-mafft ./ /home/lx_sky6/yt/99-all_test/3-conv_cal/input.tree /home/lx_sky6/yt/99-all_test/3-conv_cal/jones.dat 16
+less tree_labeled.nw
+((((5_Rhodiola_kirilowii, 6_Rhodiola_sacra) 10 , (3_Rhodiola_crenulata, 4_Rhodiola_juparensis) 11 ) 9 , 1_Arabidopsis_thaliana) 8 , 2_Oryza_sativa) 7 ;
+
+##6. Counting and calculating convergence
+cd ../02_convergence/
+cp /home/lx_sky6/yt/soft/conv_cal/02_convergence/calc_expconv.py .
+cp /home/lx_sky6/yt/soft/conv_cal/02_convergence/cmd.bash .
+cp /home/lx_sky6/yt/soft/conv_cal/02_convergence/branch_group.list .
+##修改branch_group.list为一下内容
+```
+10 11
+```
+##修改cmd.bash为一下内容
+```
+./calc_expconv.py ../01_ancestral . ./branch_group.list /home/lx_sky6/yt/99-all_test/3-conv_cal/01_ancestral/jones.dat gene
+```
+ls *.obsconv.tsv >../obsconv.id
+cat *.obsconv.tsv >../tsv
+cd ..
+paste obsconv.id tsv |grep -v '0   0' >result
+```
+OG0009748.mafft.obsconv.tsv	Rcre,6	1	0	(186_TTSS)	()
+OG0011362.mafft.obsconv.tsv	Rcre,6	1	0	(25_VVAA)	()
+OG0012555.mafft.obsconv.tsv	Rcre,6	1	0	(81_EEDD)	() ##PPR
+OG0014814.mafft.obsconv.tsv	Rcre,6	1	0	(930_TTPP)	() ##BRX BRX基因突变导致了拟南芥主根的缩短，降低了CTK对侧根抑制的敏感性
+OG0016551.mafft.obsconv.tsv	Rcre,6	1	0	(350_MMLL)	()
+```
+找到5个基因存在氨基酸位点趋同
+
+

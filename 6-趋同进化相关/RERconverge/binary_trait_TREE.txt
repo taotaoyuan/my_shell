@@ -1,0 +1,1 @@
+((((((Rhodiola_coccinea:1,Rhodiola_crenulata:0):0,(Rhodiola_sacra:0,Rhodiola_wallichiana:0):0):0,Tiarella_polyphylla:0):0,((Fragariastrum_articulatum:1,Potentilla_anserina:0):0,Fragaria_vesca:0):0):0,((Androsace_tapete:1,Aegiceras_corniculatum:0):0,Actinidia_chinensis:0):0):0,Coptis_chinensis:0);

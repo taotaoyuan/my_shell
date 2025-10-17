@@ -1,0 +1,58 @@
+export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/hic-scaffolding/bin/:$PATH
+conda create -n hic-scaffolding -c bioconda -c conda-forge chromap samtools yahs samtools assembly-stats openjdk
+
+##需要提供的数据
+```
+contigsFasta=/到/你的/contig.fa的路径(purge_haplotigs去掉杂和后的结果)
+r1Reads=/到/你的/Hi-C R1测序的路径
+r2Reads=/到/你的/Hi-C R2测序的路径
+```
+
+##构建索引
+samtools faidx purge_haplotigs.fa
+chromap -i -r purge_haplotigs.fa -o purge_haplotigs.fa.index
+
+contigsFasta=/home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/4-chromap_yahs/purge_haplotigs.fa
+r1Reads=/home/lx_sky6/yt/20230106_baimaike/0106_hic/Unknown_BB398-05H0001_good_1.fq.gz
+r2Reads=/home/lx_sky6/yt/20230106_baimaike/0106_hic/Unknown_BB398-05H0001_good_2.fq.gz
+
+##比对
+chromap \
+    --preset hic \
+    -r $contigsFasta \
+    -x contigs.index \
+    --remove-pcr-duplicates \
+    -1 $r1Reads \
+    -2 $r2Reads \
+    --SAM \
+    -o aligned.sam \
+    -t 64
+ 
+ 
+chromap --preset hic -r   $contigsFasta -x purge_haplotigs.fa.index --remove-pcr-duplicates -1 $r1Reads  -2 $r2Reads --SAM -o aligned.sam  -t 48
+/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools view -@ 20 -b aligned.sam > aligned.bam 
+
+/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools sort -n -m 10G -@ 20 >YC_sorted.bam
+    
+
+
+yahs $contigsFasta YC_sorted.bam
+
+/home/lx_sky6/yt/soft/miniconda3/envs/hic-scaffolding/bin/juicer pre -a -o out_JBAT yahs.out.bin yahs.out_scaffolds_final.agp  $contigsFasta.fai
+
+
+JUICER=/home/lx_sky6/yt/soft/juicer_tools_1.19.02.jar
+asm_size=$(awk '{s+=$2} END{print s}' $contigsFasta.fai)
+java -Xmm36G -jar $JUICER \
+    pre out_JBAT.txt out_JBAT.hic <(echo "assembly ${asm_size}")
+
+
+##out_JBAT.hic就可以导入到JBAT进行组装,导出为out_JBAT.review.assembly
+##juicer post -o out_JBAT out_JBAT.review.assembly out_JBAT.liftover.agp contigs.fa
+
+
+
+
+
+
+

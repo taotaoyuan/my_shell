@@ -1,0 +1,36 @@
+cd /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/10-T2T/1-NextDenovo
+
+ls /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/BMK220921-BB398-02P0001/cell/BMK220921-BB398-02P0001.ccs.fastq.gz >input.fofn
+
+
+##run.cfg文件
+[General]
+job_type = local
+job_prefix = nextDenovo
+task = assemble # 'all', 'correct', 'assemble'
+rewrite = yes # yes/no
+deltmp = yes
+rerun = 3
+parallel_jobs = 12
+input_type = corrected
+read_type = hifi
+input_fofn = ./input.fofn
+workdir = ./01_rundir
+
+[correct_option]
+read_cutoff = 1k
+genome_size = 590m
+pa_correction = 3
+sort_options = -m 30g -t 30
+minimap2_options_raw =  -t 20
+correction_options = -p 15
+
+[assemble_option]
+minimap2_options_cns =  -t 8
+nextgraph_options = -a 1
+
+
+
+
+##运行
+nextDenovo test.run.cfg

@@ -1,0 +1,2490 @@
+#!/bin/bash
+#PBS -l nodes=1:ppn=60
+#PBS -l walltime=9999:00:00
+
+##1. 利用hifiasm 对hifi数据结合hic数据进行三代初步组装
+##prefix.hic.p_ctg.gfa: 主要contig的组装图，prefix.hic.hap1.p_ctg.gfa: 完全分型的haplotype1的contig图，prefix.hic.hap2.p_ctg.gfa: 完全分型的haplotype2的contig图。
+cd /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/1-assembly
+
+hifiasm -o YC.asm -t 60 --h1 /home/lx_sky6/yt/20230106_baimaike/0106_hic/Unknown_BB398-05H0001_good_1.fq.gz --h2 /home/lx_sky6/yt/20230106_baimaike/0106_hic/Unknown_BB398-05H0001_good_2.fq.gz /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/BMK220921-BB398-02P0001/cell/BMK220921-BB398-02P0001.ccs.fastq.gz
+
+awk '/^S/ {print ">"$2"\n"$3}' YC_2run.asm.hic.p_ctg.gfa|seqkit seq -w 60 >YC.asm.hic.p_ctg.fasta
+
+##2. busco对初步组装结果进行完整性评估(数据库：viridiplantae_based)
+##结果（C:99.5%[S:91.5%,D:8.0%],F:0.2%,M:0.3%,n:425）
+export PATH=/home/lx_sky6/software/miniconda3/envs/busco/bin/:$PATH
+
+cd /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/1-assembly/busco
+
+/home/lx_sky6/software/miniconda3/envs/busco/bin/busco -m geno -i /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/YC.asm.hic.p_ctg.fasta -o viridiplantae_based_yc --offline -l /home/lx_sky6/yxl/zangyaohongjingtian/annotation/xy/braker/busco_downloads/viridiplantae_odb10 --cpu 40
+
+
+##3.wgs数据过滤
+
+cd /home/lx_sky6/yt/20230106_baimaike/0109_survry
+fastp --in1 Unknown_BB398-01R0001_good_1.fq.gz --in2 Unknown_BB398-01R0001_good_1.fq.gz  --out1 fastp_1.fq.gz --out2 fastp_2.fq.gz -h fastp.html -j --json fastp.json --thread 30
+
+
+##4. 利用二代数据和minimap2/pilon软件对初步组装结果进行polish（可不做）
+cd /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/2-polish
+cp /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/YC.asm.hic.p_ctg.fasta .
+bwa index YC.asm.hic.p_ctg.fasta
+bwa mem -t 60 YC.asm.hic.p_ctg.fasta /home/lx_sky6/yt/20230106_baimaike/0109_survry/fastp_1.fq.gz /home/lx_sky6/yt/20230106_baimaike/0109_survry/fastp_2.fq.gz |/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools sort -m 10G -@ 8 >YC_polished.bam
+
+samtools index  YC_polished.bam
+
+##export PATH=/home/lx_sky6/software/miniconda3/bin:$PATH
+
+/home/lx_sky6/soft/miniconda3/bin/pilon --genome YC.asm.hic.p_ctg.fasta --frags YC_polished.bam --fix all --output pilon
+
+##5. 检查、验证&组装质量评估
+
+
+##6. 去杂和(Purge_Dup软件或者purge_haplotigs软件)
+
+### Purge_Dup软件
+`````
+安装purge_dups
+git clone https://github.com/dfguan/purge_dups.git
+cd purge_dups/src && make
+`````
+### step1:去掉5000bp 以下的contig
+cd 3-Purge_Dups
+cat ../2-polish/YC.asm.hic.p_ctg.fasta | seqkit seq -m 4999 > contigs.filter5k.fasta 
+
+step2: 根据覆盖度计算分界点(cutoff)
+##(export PATH=/home/lx_sky6/yt/soft/miniconda3/bin:$PATH)
+minimap2  -xmap-pb -t 60 contigs.filter5k.fasta /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/BMK220921-BB398-02P0001/cell/BMK220921-BB398-02P0001.ccs.fastq.gz | pigz -c -p 60 > pacbio.paf.gz 
+/home/lx_sky6/yt/soft/purge_dups/bin/pbcstat pacbio.paf.gz 
+/home/lx_sky6/yt/soft/purge_dups/bin/calcuts PB.stat >cutoffs 2> calcults.log (cutoffs:5       17      47      48      88      204)
+
+### step3 :Split an assembly (将assembly从N处进行打断，如果assembly中没有N那就不会被打断，然后使用minimap2进行contig的自我比对)
+/home/lx_sky6/yt/soft/purge_dups/bin/split_fa contigs.filter5k.fasta  >asm.split
+minimap2 -xasm5 -DP -t 60 asm.split asm.split | pigz -c -p 60 > asm.split.self.paf.gz
+
+###step4: purge haplotigs and overlap
+(根据每个碱基的覆盖度以及组装的自我比对结果来对contig进行分类。)
+/home/lx_sky6/yt/soft/purge_dups/bin/purge_dups -2 -a 50 -f 0.9 -l 5000 -T cutoffs -c PB.base.cov asm.split.self.paf.gz > dups.bed 2> purge_dups.log
+
+###step5:  get the purged primary and haplotigs sequences from draft assembly
+/home/lx_sky6/yt/soft/purge_dups/bin/get_seqs dups.bed contigs.filter5k.fasta
+
+##结果：
+------------------
+
+137251459 1月  13 17:28 purged.fa
+542013129 1月  13 17:28 hap.fa
+------------------
+## busco(export PATH=/home/lx_sky6/software/miniconda3/envs/busco/bin:$PATH)
+
+export PATH=/home/lx_sky6/software/miniconda3/envs/busco/bin/:$PATH
+cd /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/3-Purge_Dups/busco
+
+/home/lx_sky6/software/miniconda3/envs/busco/bin/busco -m geno -i /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/3-Purge_Dups/hap.fa -o viridiplantae_based_yc --offline -l /home/lx_sky6/yxl/zangyaohongjingtian/annotation/xy/braker/busco_downloads/viridiplantae_odb10 --cpu 60
+
+-----------------------
+C:75.5%[S:69.4%,D:6.1%],F:1.2%,M:23.3%,n:425
+--------------------------
+
+
+
+
+###purge_haplotigs软件
+#prepare a mapping file and index both bam and fasta inputs
+#(export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/py2/bin:$PATH)
+cd 3-purge_haplotigs/
+
+/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools faidx /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/YC.asm.hic.p_ctg.fasta
+
+minimap2 -ax map-pb -t 60 /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/YC.asm.hic.p_ctg.fasta /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/BMK220921-BB398-02P0001/cell/BMK220921-BB398-02P0001.ccs.fastq.gz |/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools view -bS -@ 60 |/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools sort -@ 40 >pacbio.bam
+
+/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools index pacbio.bam -@ 40
+
+## samtools flagstat
+
+purge_haplotigs hist -b pacbio.bam -g /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/YC.asm.hic.p_ctg.fasta  -t 60
+
+##purge_haplotigs cov -i pacbio.bam.gencov -o coverage_stats.csv -l 9 -m 47 -h 195 -j 60 -s 60
+
+##purge_haplotigs purge -g /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/YC.asm.hic.p_ctg.fasta -c coverage_stats.csv -b pacbio.bam -t 60  -a 50 -d
+cp curated.fasta ../purge_haplotigs.fa
+
+
+##busco(export PATH=/home/lx_sky6/software/miniconda3/envs/busco/bin:$PATH)
+mkdir busco
+/home/lx_sky6/software/miniconda3/envs/busco/bin/busco -m geno -i ../../purge_haplotigs.fa -o viridiplantae_based_yc --offline -l /home/lx_sky6/yxl/zangyaohongjingtian/annotation/xy/braker/busco_downloads/viridiplantae_odb10 --cpu 30
+---------------
+C:97.6%[S:92.2%,D:5.4%],F:0.0%,M:2.4%,n:425
+----------------
+
+
+##purge-haplotigs result is better than purge_dups 
+
+
+----------------------------------------------这个软件未做
+### redundans软件
+export PATH=/home/lx_sky6/software/miniconda3/envs/redundans/bin:$PATH
+
+cd /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/3-redundans
+
+redundans.py -v -f /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/YC.asm.hic.p_ctg.fasta -l /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/BMK220921-BB398-02P0001/cell/BMK220921-BB398-02P0001.ccs.fastq.gz -o redundans -t 60 --log redundans.log --identity 0.85 --overlap 0.85 --noscaffolding --nogapclosing
+
+
+
+python3 /home/lx_sky6/yt/soft/MitoZ-master/version_2.4-alpha/release_MitoZ_v2.4-alpha/MitoZ.py annotate --genetic_code 1 --clade Chordata --outprefix 131kb_mito --thread_number 20 --fastafile /home/lx_sky6/yt/soft/MitoZ-master/smartdenovo_assembly.fa
+---------------------------------------------------
+
+### 统计组装结果
+$assembly-stats /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/purge_haplotigs.fa
+-----
+stats for /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/purge_haplotigs.fa
+sum = 591963067, n = 85, ave = 6964271.38, largest = 66689653
+N50 = 24939533, n = 8
+N60 = 18945137, n = 11
+N70 = 12749113, n = 15
+N80 = 9337272, n = 20
+N90 = 6457651, n = 28
+N100 = 17589, n = 85
+N_count = 0
+Gaps = 0
+-------
+
+
+##7. hic挂载
+cd ~/yt/20230106_baimaike/0105_YC_hifi/5-chromosome/juicer/
+mkdir fastq 1-genome 2-restriction_sites
+cd fastq
+ln -s /home/lx_sky6/yt/20230106_baimaike/0106_hic/Unknown_BB398-05H0001_good_1.fq.gz ./Unknown_BB398-05H0001_good_R1.fastq.gz
+ln -s  /home/lx_sky6/yt/20230106_baimaike/0106_hic/Unknown_BB398-05H0001_good_2.fq.gz ./Unknown_BB398-05H0001_good_R2.fastq.gz
+###注意这里一定要吧hic数据的左右reads改成*_R*.fastq*格式，不然会报错。
+##step1: g构建索引
+cd 1-genome
+ln -s /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/purge_haplotigs.fa .
+bwa index purge_haplotigs.fa
+##step2: 创建酶切位点的文件并获取contigs的长度
+cd 2-restriction_sites
+python /home/lx_sky6/software/juicer-1.6/misc/generate_site_positions.py HindIII hic ../1-genome/purge_haplotigs.fa
+awk 'BEGIN{OFS="\t"}{print $1, $NF}' hic_HindIII.txt > hic.chrom.sizes
+
+##step3: 运行juicer
+cd juicer
+bash /home/lx_sky6/software/juicer-1.6/CPU/juicer.sh -s HindIII -z /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/5-chromosome/juicer/1-genome/purge_haplotigs.fa -y /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/5-chromosome/juicer/2-restriction_sites/hic_HindIII.txt -p /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/5-chromosome/juicer/2-restriction_sites/hic.chrom.sizes -d /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/5-chromosome/juicer/ -D /home/lx_sky6/software/juicer-1.6 -t 60
+###结果在aligned目录下的merged_nodups.txt
+
+##step4: 运行3d-dna挂载
+cd /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/5-chromosome/juicer/3d-dna
+bash /home/lx_sky6/software/3d-dna-201008/run-asm-pipeline.sh -g 100 /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/5-chromosome/juicer/1-genome/purge_haplotigs.fa /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/5-chromosome/juicer/aligned/merged_nodups.txt ##-r 0/2:对自己组装结果有信心就用0，否则就用2(用0)
+
+###step5: 对明显错误用juicerbox手动矫正
+https://github.com/aidenlab/Juicebox/releases
+
+##获得的purge_haplotigs.review.assembly用于下一步
+
+### step6: 再次运行3d-dna（记得把输入fasta单行换成多行）
+bash /home/lx_sky6/software/3d-dna-201008/run-asm-pipeline-post-review.sh -r purge_haplotigs.0.review.assembly ../../1-genome/purge_haplotigs_w100.fa ../../aligned/merged_nodups.txt
+
+##step7: 继续在juicerbox调整获得purge_haplotigs_w100.final.review.assembly
+再次运行3ddna
+bash /home/lx_sky6/software/3d-dna-201008/run-asm-pipeline-post-review.sh -r purge_haplotigs.0.review.assembly ../../1-genome/purge_haplotigs_w100.fa ../../aligned/merged_nodups.txt
+
+结果再到juicerbox中查看，无明显错误，同时找参考基因组进行共线性查看有无明显错误，无则进行下一步
+##挂载率572004365/591988067=0.9662430661799134
+
+##8. GCdepth图查看是否有污染
+###step1:比对生成bam文件
+ln -s ../purge_haplotigs.fa ./
+bwa index purge_haplotigs.fa
+bwa mem -t 30 purge_haplotigs.fa ../BMK220921-BB398-02P0001/cell/BMK220921-BB398-02P0001.ccs.fastq.gz |/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools sort -m 10G -@ 8 >gcdep.bam
+
+
+###step2: 计算序列长度
+seqtk comp final_assembly_descending.fa|awk '{print $1"\t"$2}' >gcdep.len
+
+###step2: 划分窗口生成bed文件
+bedtools makewindows -w 1000 -s 500 -g gcdep.len >gcdep.window.bed
+
+###step3: 按窗口提取序列并计算gc含量
+seqtk subseq final_assembly_descending.fa gcdep.window.bed >gcdep.window.fasta
+seqtk comp gcdep.window.fasta|awk '{print $1 "\t" ($4+$5)/($3+$4+$5+$6)}' >gcdep.window.gc
+---------------------------------
+ptg000015l:1-1000	0.451
+ptg000015l:501-1500	0.466
+ptg000015l:1001-2000	0.39
+ptg000015l:1501-2500	0.319
+ptg000015l:2001-3000	0.327
+ptg000015l:2501-3500	0.35
+---------------------------------
+
+
+###step4: 按窗口计算平均深度
+这里主要把gcdep.window.depth（4列）和gcdep.window.gc (2列) 的格式对应
+bedtools coverage -b gcdep.bam -a gcdep.window.bed|awk '{print $1":"$2+1"-"$3"\t"$4}' >gcdep.window.depth
+
+### step5: 绘图
+
+
+
+
+##8: 组装结果统计，busco评估
+cd /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/7_assembly_stats
+
+###step1: 挂载率
+seqkit fx2tab -l -i -n final_assembly_descending.fa >len.txt
+less len.txt |awk '{if (NR>9){sum+=$2}}END{print sum}'
+19983702(未挂载)
+less len.txt |awk '{if (NR<10){sum+=$2}}END{print sum}'
+572004365（挂载）
+挂载率=572004365/591988067=0.9662430661799134
+
+###step2: busco评估
+export PATH=/home/lx_sky6/software/miniconda3/envs/busco/bin/:$PATH
+cd /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/7_assembly_stats
+/home/lx_sky6/software/miniconda3/envs/busco/bin/busco -m geno -i /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/final_assembly_descending.fa -o viridiplantae_based_yc --offline -l /home/lx_sky6/yxl/zangyaohongjingtian/annotation/xy/braker/busco_downloads/viridiplantae_odb10 --cpu 60
+___________________________________________
+        C:97.6%[S:92.2%,D:5.4%],F:0.0%,M:2.4%,n:425
+        415     Complete BUSCOs (C)
+        392     Complete and single-copy BUSCOs (S)
+        23      Complete and duplicated BUSCOs (D)
+        0       Fragmented BUSCOs (F)
+        10      Missing BUSCOs (M)
+        425     Total BUSCO groups searched
+______________________________________________
+
+###step3: 三代数据回帖
+minimap2 -ax map-pb -t 60 /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/final_assembly_descending.fa /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/BMK220921-BB398-02P0001/cell/BMK220921-BB398-02P0001.ccs.fastq.gz |/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools view -bS -@ 60 |/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools sort -@ 40 >pacbio.bam
+
+________________________________________________________
+6995533 + 0 in total (QC-passed reads + QC-failed reads)
+2363547 + 0 secondary
+2462278 + 0 supplementary
+0 + 0 duplicates
+6979792 + 0 mapped (99.77% : N/A)
+0 + 0 paired in sequencing
+0 + 0 read1
+0 + 0 read2
+0 + 0 properly paired (N/A : N/A)
+0 + 0 with itself and mate mapped
+0 + 0 singletons (N/A : N/A)
+0 + 0 with mate mapped to a different chr
+0 + 0 with mate mapped to a different chr (mapQ>=5)
+__________________________________________________________________
+
+
+/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools index pacbio.bam -@ 60
+/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools flagstat pacbio.bam  >  flagstat.tax
+
+###step4: 二代数据回帖
+514420457 + 0 in total (QC-passed reads + QC-failed reads)
+0 + 0 secondary
+12149637 + 0 supplementary
+0 + 0 duplicates
+499155309 + 0 mapped (97.03% : N/A)
+502270820 + 0 paired in sequencing
+251135410 + 0 read1
+251135410 + 0 read2
+434571608 + 0 properly paired (86.52% : N/A)
+483689356 + 0 with itself and mate mapped
+3316316 + 0 singletons (0.66% : N/A)
+41855336 + 0 with mate mapped to a different chr
+22143773 + 0 with mate mapped to a different chr (mapQ>=5)
+
+
+
+
+
+###step5: RNA回帖
+————————————————————————————————
+
+hisat2-build -p 40 genome.Rhodiola_juparensis.fa  genome
+hisat2  -x genome -p 40 -1 RNA.trim.1.fq.gz -2 RNA.trim.2.fq.gz |/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools sort -m 10G -@ 10  > map.rna.bam
+/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools  flagstat map.rna.bam > map.rna.stat
+
+
+
+63735089 reads; of these:
+  63735089 (100.00%) were paired; of these:
+    8637042 (13.55%) aligned concordantly 0 times
+    52438221 (82.28%) aligned concordantly exactly 1 time
+    2659826 (4.17%) aligned concordantly >1 times
+    ----
+    8637042 pairs aligned concordantly 0 times; of these:
+      376397 (4.36%) aligned discordantly 1 time
+    ----
+    8260645 pairs aligned 0 times concordantly or discordantly; of these:
+      16521290 mates make up the pairs; of these:
+        11411006 (69.07%) aligned 0 times
+        4802276 (29.07%) aligned exactly 1 time
+        308008 (1.86%) aligned >1 times
+91.05% overall alignment rate
+——————————————————————————————
+
+###step6: chr排序
+————————————————————————
+1 s/HiC_scaffold_9/Chr1/
+1597118 s/HiC_scaffold_8/Chr2
+2863159 s/HiC_scaffold_3/Chr3/
+3867540 s/HiC_scaffold_7/Chr4/
+4866828 s/HiC_scaffold_1/Chr5/
+5852521 s/HiC_scaffold_6/Chr6/
+6827370 s/HiC_scaffold_5/Chr7/
+7782468 s/HiC_scaffold_2/Chr8/
+8692753 s/HiC_scaffold_4/Chr9/
+————————————————————————————
+
+
+150106 238
+
+
+
+##9. mask repeat
+
+###setp1 repeatmodeler
+BuildDatabase -name mydb -engine ncbi genome.Rhodiola_juparensis.fa
+RepeatModeler -database mydb -pa 64 -LTRStruct  #-pa=threads-1
+#Combine de novo custom library and RepBase
+/home/lx_sky6/software/RepeatMasker/util/queryRepeatDatabase.pl -species all >repeatmasker.taxon.fa
+cat repeats.lib.fa mydb-families.fa > taxon.repeatlib.fa ###cat /home/lx_sky6/yt/database/RepeatDB/RMRBSeqs.embl.fasta mydb-families.fa > taxon.repeatlib.fa
+rm -rf RM* mydb.*  *gz
+
+###step2 repeatmasker
+RepeatMasker -e ncbi -pa 64 -xsmall -lib taxon.repeatlib.fa genome.Rhodiola_juparensis.fa
+
+/home/lx_sky6/software/RepeatMasker/util/rmOutToGFF3.pl genome.Rhodiola_juparensis.fa.out > repeats.Rhodiola_juparensis.gff
+##x修改为maker需要的格式
+cat repeats.Rhodiola_juparensis.gff|grep -v -e "Satellite" -e ")n" -e "-rich"|perl -ane '$id; if(!/^\#/){@F = split(/\t/, $_); chomp $F[-1];$id++; $F[-1] .= "\;ID=$id"; $_ = join("\t", @F)."\n"} print $_' >repeats.Rhodiola_juparensis.reformat.gff
+
+/home/lx_sky6/software/RepeatMasker/util/buildSummary.pl genome.Rhodiola_juparensis.fa.out > repeats.Rhodiola_juparensis.summary
+__________________________________________________
+LTR                    4661         4185140      0.71%
+    Bhikhari           4            238          0.00%
+    Cassandra          4            114          0.00%
+    Caulimovirus       3689         4104376      0.69%
+    Copia              134923       126488496    21.37%
+    DIRS               55           2921         0.00%
+    ERV-Foamy          1            44           0.00%
+    ERV1               155          8286         0.00%
+    ERV4               18           938          0.00%
+    ERVK               69           3600         0.00%
+    ERVL               17           786          0.00%
+    ERVL-MaLR          2            80           0.00%
+    Gypsy              115926       122572970    20.71%
+    Gypsy-Troyka       1            31           0.00%
+    Ngaro              21           1185         0.00%
+    Pao                288          23617        0.00%
+    Unknown            68177        22891253     3.87%
+    _____________________________________结果主要为  Copia 和   Gypsy 
+    Total                  757415       447971615    75.67%
+
+
+
+##ltr插入时间绘制
+```
+library(ggplot2) #导入ggplot2包
+
+time <- read.table("RJ.insert.time") #读取文件
+na.omit(time)
+den <- density(time$V2) #计算时间密度
+denx=den$x  #保存X轴
+deny=den$y  #保存Y轴
+##denx[which.max(deny)] #就是最大密度所在年份
+
+p <- 
+  ggplot()+
+  geom_density(mapping=aes(x=time$V2),fill="dodgerblue2",alpha=0.5)+
+  geom_vline(xintercept = denx[which.max(deny)])+
+  #下面几行根据具体情况修改
+  geom_segment(mapping=aes(xend=denx[which.max(deny)],yend=0.145,x=5,y=0.16),arrow = arrow(length=unit(0.2, "cm")))+
+  annotate("text", x = 10, y = 0.16,label = paste(round(denx[which.max(deny)],4),"MYA"),size=4)+
+  labs(x="LTR insertion time (Million Year Ago)",y="Density")+
+  xlim(c(0,15))+
+  theme_classic()
+
+ggsave("RJ_LTR_insert_time.pdf",p,width = 210*0.4 , height = 210*0.4,units="mm")
+```
+
+
+
+
+### filter1
+#!/usr/bin/env sh
+
+for FILE in input.fa
+  do
+    makeblastdb -in $FILE -input_type fasta -dbtype nucl
+    windowmasker -in $FILE -infmt blastdb -mk_counts -out $FILE.counts
+    windowmasker -in $FILE.counts -sformat obinary -out $FILE.counts.obinary -convert
+    hs-blastn index $FILE
+    hs-blastn align -db $FILE -window_masker_db $FILE.counts.obinary -query /home/zf/disk4/database/NCBI20201214/hm_microbes.fa -out $FILE.blast -outfmt 6 -num_threads 30 -evalue 1e-5
+    cat $FILE.blast | awk '{print $2}' | sort -n | uniq > all.list 
+  done
+  
+  
+  ###filter2
+  
+
+
+
+
+##9. braker2
+###step1.  genome-guided aeesmbly of RNA-seq data
+#RNA-seq data were downloaded from NCBI (SRR3189772.1, SRR3204354.1, SRR3204356.1, SRR3204357.1)
+##10.RNA assemble
+
+~/install/bbtools-38.82/bbduk.sh in1=RNA.1.fq.gz in2=RNA.2.fq.gz out1=1.trim.fq.gz out2=2.trim.fq.gz qtrim=rl trimq=15 minlen=20 ecco=t maxns=5 trimpolya=10 trimpolyg=10 trimpolyc=10 ktrim=r k=23 mink=11 hdist=1 tpe tbo  ref=~/install/bbtools-38.82/resources/adapters.fa  1>>bbtool.log 2>&1
+
+或者
+
+fastp -h ./RNA.html -j ./RNA.json -i RNA.1.fq.gz -I RNA.2.fq.gz -o RNA.trim.1.fq.gz  -O RNA.trim.2.fq.gz  1>>fastp.log 2>&1
+
+
+hisat2-build -p 60 genome.Rhodiola_juparensis.fa  genome
+hisat2 -q --dta -x genome -p 60 -1 RNA.trim.1.fq.gz -2 RNA.trim.2.fq.gz | /home/lx_sky6/software/miniconda3/envs/yt/bin/samtools view -bS -@ 60 |/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools sort -@ 60 > map.rna.bam
+/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools  flagstat map.rna.bam > map.rna.stat
+
+#assemble transcripts
+stringtie map.rna.bam -o ./trans.stringtie.gtf -p 60 -l Tant_trans
+##TransBorrow -r trans.stringtie.gtf -g genome.Rhodiola_juparensis.fa -b map.rna.bam -s unstranded -t 110
+gtf_to_alignment_gff3.pl trans.stringtie.gtf > trans.stringtie.gff3
+
+####TransDecoder预测orf并生成transcripts.stringtie.fasta.transdecoder.genome.gff3用于EvidenceModeler整合
+
+export PATH=/home/lx_sky6/software/miniconda3/envs/py_36/bin:$PATH
+cd /home/lx_sky6/yt/20230106_baimaike/0115_transcript/TransDecoder
+TransDecoder.LongOrfs -t ../transcripts.stringtie.fa
+TransDecoder.Predict -t ../transcripts.stringtie.fa
+cdna_alignment_orf_to_genome_orf.pl transcripts.stringtie.fa.transdecoder.gff3 ../trans.stringtie.gff3 ../transcripts.stringtie.fa > transcripts.stringtie.fasta.transdecoder.genome.gff3
+
+
+###或者taco
+export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/py2/bin:$PATH
+
+
+
+#reduce duplicated transcripts
+export PATH=/home/lx_sky6/software/miniconda3/envs/redundans/bin:$PATH
+redundans.py -f transcripts.stringtie.fa -t 60 --log redundans.log --identity 0.9 --overlap 0.8
+
+
+### step2. Braker2
+
+/home/lx_sky6/software/miniconda3/envs/braker2/bin/braker.pl --CDBTOOLS_PATH=/home/lx_sky6/yt/soft/cdbfasta-master/ --AUGUSTUS_BIN_PATH=/home/lx_sky6/software/miniconda3/envs/braker2/bin/ --AUGUSTUS_SCRIPTS_PATH=/home/lx_sky6/software/miniconda3/envs/braker2/bin/ --AUGUSTUS_CONFIG_PATH=/home/lx_sky6/software/miniconda3/envs/braker2/config/ --cores 48 --species=Rhodiola_juparensis --genome=/home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/8-repeats/genome.Rhodiola_juparensis.fa.masked --softmasking --bam=/home/lx_sky6/yt/20230106_baimaike/0115_transcript/map.rna.bam --prot_seq=hebing_pep.fa --prg=exonerate --gff3
+
+________________________________________
+由于exonerate太慢了，不用这个模式
+export PATH=/home/lx_sky6/software/miniconda3/envs/braker2/bin/:$PATH
+cd /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/9-braker-0130
+
+
+/home/lx_sky6/software/miniconda3/envs/braker2/bin/braker.pl --CDBTOOLS_PATH=/home/lx_sky6/yt/soft/cdbfasta-master/ --AUGUSTUS_BIN_PATH=/home/lx_sky6/software/miniconda3/envs/braker2/bin/ --AUGUSTUS_SCRIPTS_PATH=/home/lx_sky6/software/miniconda3/envs/braker2/bin/ --AUGUSTUS_CONFIG_PATH=/home/lx_sky6/software/miniconda3/envs/braker2/config/ --PROTHINT_PATH=/home/lx_sky6/software/genemark/ProtHint/bin/ --cores 48 --species=Rhodiola_juparensis2 --genome=/home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/8-repeats/genome.Rhodiola_juparensis.fa.masked --softmasking --bam=/home/lx_sky6/yt/20230106_baimaike/0115_transcript/map.rna.bam --prot_seq=hebing_pep.fa --etpmode --gff3  ##第二次用了三个红景天的蛋白6s_pep.fa。
+________________________________________________________
+
+
+##10. maker
+braker2的结果在：/home/lx_sky6/software/miniconda3/envs/braker2/config/species/Rhodiola_juparensis/
+
+___________________________________
+cd /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/10-maker/0201-maker
+export PATH=/home/lx_sky6/software/miniconda3/envs/py_36/bin/:$PATH
+
+export LIBDIR=/home/lx_sky6/software/RepeatMasker/Libraries
+
+mpiexec -n 64 maker
+________________________________
+
+cd ./genome.Rhodiola_juparensis.fa.maker.output
+
+fasta_merge -d genome.Rhodiola_juparensis.fa_master_datastore_index.log
+gff3_merge -d genome.Rhodiola_juparensis.fa_master_datastore_index.log
+
+####busco评估protein的完整性
+/home/lx_sky6/software/miniconda3/envs/busco/bin/busco -m prot -i ./genome.Rhodiola_juparensis.fa.all.maker.proteins.fasta  -o viridiplantae_based_yc --offline -l /home/lx_sky6/yxl/zangyaohongjingtian/annotation/xy/braker/busco_downloads/viridiplantae_odb10 --cpu 40
+###################结果不理想
+C:91.5%[S:86.6%,D:4.9%],F:2.8%,M:5.7%,n:425
+        389     Complete BUSCOs (C)
+        368     Complete and single-copy BUSCOs (S)
+        21      Complete and duplicated BUSCOs (D)
+        12      Fragmented BUSCOs (F)
+        24      Missing BUSCOs (M)
+        425     Total BUSCO groups searched
+####################
+
+
+## 10. 利用pasa+evm整合
+
+###10.1 genomethreader获取同源蛋白的gff3
+(跑之前吧pep文件里的*和.以及？删除：sed -i '/>/s/[*]/./g' hebing-protein.fa)
+gth -genomic genome.Rhodiola_juparensis.fa.masked -protein 6s_pep.fa -intermediate -gff3out > protein_alignments.gff3
+
+perl /home/lx_sky6/software/miniconda3/envs/pasa/opt/evidencemodeler-1.1.1/EvmUtils/Convert_gth.pl protein_alignments.gff3 >protein_alignments2.gff
+
+perl /home/lx_sky6/software/miniconda3/envs/pasa/opt/evidencemodeler-1.1.1/EvmUtils/homolog_change_gff3.pl protein_alignments2.gff > protein_alignments3.gff
+
+### 10.2 trinity
+#####trintity基于有参考组装(bam文件来自于之前stringtie的bam结果)
+##tbtools提取最长转录本trininty的正则表达式(TRINITY_DN\d+_c\d_g\d+)_i\d+
+
+
+
+
+cd /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/10-EVM_0308/2-trinity-guide
+export PATH=/home/lx_sky6/software/miniconda3/bin:$PATH
+export PATH=/home/lx_sky6/software/miniconda3/envs/rna_fmj/bin/:$PATH
+hisat2-build -p 40 genome.Rhodiola_juparensis.fa  genome
+hisat2  -x genome -p 40 -1 RNA.trim.1.fq.gz -2 RNA.trim.2.fq.gz |/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools sort -m 10G -@ 10  > map.rna.bam
+/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools  flagstat map.rna.bam > map.rna.stat
+
+Trinity --genome_guided_bam map.rna.bam --max_memory 50G  --genome_guided_max_intron 10000 --CPU 40
+
+#####trintiy基于无参考组装
+cd /home/lx_sky6/yt/20230106_baimaike/0115_transcript/trinity
+export PATH=/home/lx_sky6/software/miniconda3/envs/rna_fmj/bin/:$PATH
+Trinity --seqType fq --max_memory 100G --left /home/lx_sky6/yt/20230106_baimaike/0115_transcript/RNA.trim.1.fq.gz --right /home/lx_sky6/yt/20230106_baimaike/0115_transcript/RNA.trim.2.fq.gz --CPU 64
+
+##10.3 合并trinity和stringtie的结果为transcripts2pasa.fa并去污染（可不去污染）
+cat /home/lx_sky6/yt/20230106_baimaike/0115_transcript/trinity/trinity_out_dir.Trinity.fasta /home/lx_sky6/yt/20230106_baimaike/0115_transcript/trinity-guide-bam/Trinity.GG.fasta  >/home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/10-EVM/2-pasa/transcripts2pasa.fa
+####seqclean transcripts2pasa.fa -v /home/lx_sky6/yt/database/NCBI/hm_microbes.tar.gz(可不做)
+
+
+###10.3 pasa整合转录组数据
+______________________
+#alignAssembly.config文件中设置数据库那里：DATABASE=/home/lx_sky6/software/miniconda3/envs/pasa/opt/pasa-2.4.1/sqlite/mydb.sqlite必须在一个真实的文件夹下写一个虚拟的文件名且每次运行完需要重新清空mydb.sqlite文件
+#清空mydb.sqlite文件，避免报错
+____________________________
+数据库：DATABASE=/home/lx_sky6/software/miniconda3/envs/pasa/opt/pasa-2.4.1/sqlite/Rjup.sqlite
+cd /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/10-EVM/2-pasa
+/home/lx_sky6/software/miniconda3/envs/pasa/opt/pasa-2.4.1/Launch_PASA_pipeline.pl -c alignAssembly.config -C -R -g /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/8-repeats/genome.Rhodiola_juparensis.fa  -t ./transcripts2pasa.fa --trans_gtf ./trans.stringtie.gtf  --ALIGNERS blat
+
+##/home/lx_sky6/software/miniconda3/envs/pasa/opt/pasa-2.4.1/Launch_PASA_pipeline.pl -c alignAssembly.config -C -R -g /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/8-repeats/genome.Rhodiola_juparensis.fa  -t ./transcripts2pasa.fa  --ALIGNERS blat
+
+hebin.trans.stringtie.fa hebin.stringtie.gtf
+####10.4 EVM整合
+cd /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/10-EVM
+cat /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/9-braker-0130/braker/braker.gff3 /home/lx_sky6/yt/20230106_baimaike/0115_transcript/TransDecoder/transcripts_jy.fasta.transdecoder.genome.gff3  > ./3-evm/gene_predictions.gff3
+
+cp /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/10-EVM/2-pasa/Rjup.sqlite.pasa_assemblies.gff3 ./3-evm/transcript_alignments.gff3
+
+cp /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/10-EVM/1-gth/protein_alignments.gff3 ./3-evm/protein_alignments.gff3
+
+
+
+export PATH=/home/lx_sky6/software/miniconda3/bin:$PATH
+
+export PATH=/home/lx_sky6/software/miniconda3/envs/py_36/bin:$PATH
+
+
+export PATH=/home/lx_sky6/software/miniconda3/envs/pasa/bin:$PATH
+
+cd  /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/10-EVM/3-evm
+
+/home/lx_sky6/software/miniconda3/envs/pasa/opt/evidencemodeler-1.1.1/EvmUtils/partition_EVM_inputs.pl --genome ./genome.Rhodiola_juparensis.fa --gene_predictions gene_predictions.gff3 --transcript_alignments transcript_alignments.gff3 --protein_alignments protein_alignments.gff3 --segmentSize 100000 --overlapSize 10000 --partition_listing partitions_list.out
+
+/home/lx_sky6/software/miniconda3/envs/pasa/opt/evidencemodeler-1.1.1/EvmUtils/write_EVM_commands.pl --genome ./genome.Rhodiola_juparensis.fa --weights /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/10-EVM/3-evm/weights.txt --gene_predictions gene_predictions.gff3 --protein_alignments protein_alignments.gff3 --transcript_alignments transcript_alignments.gff3 --output_file_name evm.out  --partitions partitions_list.out >  commands.list
+
+/home/lx_sky6/software/miniconda3/envs/pasa/opt/evidencemodeler-1.1.1/EvmUtils/execute_EVM_commands.pl commands.list | tee run.log
+
+/home/lx_sky6/software/miniconda3/envs/pasa/opt/evidencemodeler-1.1.1/EvmUtils/recombine_EVM_partial_outputs.pl --partitions partitions_list.out --output_file_name evm.out
+
+/home/lx_sky6/software/miniconda3/envs/pasa/opt/evidencemodeler-1.1.1/EvmUtils/convert_EVM_outputs_to_GFF3.pl  --partitions partitions_list.out --output evm.out  --genome ./genome.Rhodiola_juparensis.fa
+
+find . -regex ".*evm.out.gff3" -exec cat {} \; | bedtools sort -i - > EVM.all.gff
+export PATH=/home/lx_sky6/software/miniconda3/envs/py_36/bin:$PATH
+
+gffread EVM.all.gff -g ./genome.Rhodiola_juparensis.fa -y Rjup_protein.fasta -x Rjup_cds.fasta
+###查看基因个数（39509）
+ls *.fasta |cut -d "." -f1|while read id;do ls EVM.all.gff; grep "EVM" EVM.all.gff |grep -c "gene"; done
+
+####检查gff可能存在的错误(gff3tool包)
+gff3_QC -g EVM.all.gff -f ../3-evm/genome.Rhodiola_juparensis.fa -o test
+
+####busco 评估
+db=viridiplantae_odb10
+C:95.0%[S:90.1%,D:4.9%],F:2.1%,M:2.9%,n:425
+
+wget https://busco-data.ezlab.org/v4/data/lineages/embryophyta_odb10.2020-09-10.tar.gz（n=1614）
+db=embryophyta_odb10
+C:92.1%[S:84.8%,D:7.3%],F:2.7%,M:5.2%,n:1614
+
+
+###后续处理(可不做)
+mkdir ../4-evm-summary
+/home/lx_sky6/yt/soft/bioawk/bioawk -c fastx '$seq < 50 {print $comment}' genome.Rhodiola.cds.fa (转cds=39509)
+##/home/lx_sky6/yt/soft/bioawk/bioawk -c fastx '$seq < 50 {print $comment}' genome.Rhodiola.cds.fa| cut -d '=' -f 2 > short_aa_gene_list.txt (过滤掉小于50的氨基酸)
+##grep -v -w -f short_aa_gene_list.txt EvM.all.gff > filter.gff （由于我们这里没有小于50的，所以未做这两步）
+python3 sort_EVM.py EVM.all.gff  EVM.all.gff EVM.sort.gff (gff3排序=gene->mRNA->exon->CDS)
+python3 rename_EVM.py EVM.sort.gff Rhodiola.juparensis- >EVM.renamed.gff (给gff添加物种名字)
+
+###11-eggnog
+
+cd /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/11-eggnog
+export PATH=/home/lx_sky6/software/miniconda3/envs/py_37/bin/:$PATH
+/home/lx_sky6/yt/soft/eggnog-mapper/emapper.py -i Rjup_protein.fasta --output Rj_annotation -m diamond --cpu 64
+
+
+###11-blastp(blastp or diamond against UniProtKB (SwissProt+TrEMBL) databases)
+
+cd /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/11-blastp
+export PATH=/home/lx_sky6/software/miniconda3/bin:$PATH
+diamond blastp -d /home/lx_sky6/yt/database/uniprot_sport/uniprot_sprot -q ./Rjup_protein.fasta  -o output_sprot.blastp -f 6 --more-sensitive -p 64 -e 1e-5 --max-target-seqs 1
+######25336 aligned
+
+cat output_sprot.blastp | awk '{print $1}' | uniq > sprot.list
+seqkit grep -v -f sprot.list ./Rjup_protein.fasta > proteins.trembl.fasta
+diamond blastp -d /home/lx_sky6/yt/database/uniprot_sport/uniprot_trembl -q ./proteins.trembl.fasta -o output_trembl.blastp -f 6 --more-sensitive -p 64 -e 1e-5 --max-target-seqs 1
+###### 6947 aligend
+cat output*blastp > output.blastp
+rm proteins.trembl.fasta
+
+
+#### 11-interproscan
+
+
+
+
+#### 12-funcation (Post Processing of Annotations)
+
+cd 12-funcation
+/home/lx_sky6/software/maker/src/bin/maker_functional_gff /home/lx_sky6/yt/database/uniprot_sport/uniprot_sprot.fasta ../11-blastp/output.blastp EVM.all.gff > evm.uniprot.gff
+/home/lx_sky6/software/maker/src/bin/maker_functional_fasta /home/lx_sky6/yt/database/uniprot_sport/uniprot_sprot.fasta ../11-blastp/output.blastp ../10-EVM/4-evm-summary/Rjup_protein.fasta | seqkit seq -u -w 0 > maker.cds.uniprot.fasta
+ /home/lx_sky6/software/maker/src/bin/maker_functional_fasta /home/lx_sky6/yt/database/uniprot_sport/uniprot_sprot.fasta ../11-blastp/output.blastp ../10-EVM/3-evm/Rjup_protein.fasta | seqkit seq -u -w 0 > maker.proteins.uniprot.fasta
+
+
+
+
+
+### 13-ncRNA
+
+#######1. 安装infernal
+wget http://eddylab.org/infernal/infernal-1.1.2-linux-intel-gcc.tar.gz
+tar xzvf infernal-1.1.2-linux-intel-gcc.tar.gz
+cd infernal-1.1.2-linux-intel-gcc
+./configure
+make
+或者直接conda安装
+
+cd /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/13-ncRNA/3-infernal ####是3-infernal，是计算了z值的结果，1-infernal是zf的脚本结果
+export PATH=/home/lx_sky6/software/miniconda3/bin:$PATH
+#esl-seqstat ../8-repeats/genome.Rhodiola_juparensis.fa  得到genome size
+#其中，591988067为genome size
+#Z= 591988067*2/1000000 = 1183.97613
+
+##Format:              FASTA
+##Alphabet type:       DNA
+##Number of sequences: 43
+##Total # residues:    591988067
+##Smallest:            17589
+##Largest:             95826948
+##Average length:      13767165.0
+
+cmscan -Z 1183.97613 --cut_ga --rfam --nohmmonly --tblout Rj_genome.tblout --fmt 2 --clanin /home/lx_sky6/database/Rfam.clanin /home/lx_sky6/database/Rfam.cm ../8-repeats/genome.Rhodiola_juparensis.fa  > Rj_genome.cmscan
+##经过测试不计算Z值的结果一样
+###cmscan --rfam --cut_ga --nohmmonly --tblout rna.tblout --fmt 2 --clanin /home/lx_sky6/database/Rfam.clanin -o rna.cmscan --cpu 60 /home/lx_sky6/database/Rfam.cm ../../8-repeats/genome.Rhodiola_juparensis.fa
+
+##下载family.types
+cat family.types | awk 'BEGIN {FS=OFS="\t"}{split($3,x,";");class=x[2];print $1,$2,$3,class}' > rfam_anno_class.txt
+====cat family.types | awk 'BEGIN {FS=OFS="\t"}{split($3,a,";");class=a[2];print $1,$2,$3,class}' > rfam_anno_class.txt
+##awk 的功能拆分：（s,x,sep）分割字符串s转换为使用分隔符sep的一个x的awk数组=（s,a,sep）分割字符串s转换为使用分隔符sep的一个a的awk数组
+##RF00001 5S_rRNA Gene; rRNA      5S ribosomal RNA ：即把第3列内容Gene; rRNA用;分割符分割为Gene和rRNA，x[1]为Gene，x[2]为RNA，并将x2负值给class并打印。
+awk 'BEGIN{OFS="\t";} {if(FNR==1) print "target_name\taccession\tquery_name\tquery_start\tquery_end\tstrand\tscore\tEvalue"; if(FNR>2 && $20!="=" && $0!~/^#/) print $2,$3,$4,$10,$11,$12,$17,$18; }' Rj_genome.tblout > rna.tblout.final
+##{}：循环读取文件的每一行；FNR:当前文件读了多少行；$0表示一行内容；$1, $2, … $NF表示第一列，第二列到最后一列；if(FNR==1:如果当前文件为第一行，则打印这个内容，如果当前行大于2以上并且第二十列不是‘=’且第一行不是以#开头，则打印如上内容（第二十列不是‘=’：Removing lower-scoring overlaps from a tblout file；$0!~/^#/：删除表头）
+##去除low-scoring 也可以用grep -v " = " Rj_genome.tblout > Rj_genome.deoverlapped.tblout
+
+##统计数量
+awk 'BEGIN{OFS=FS="\t"} ARGIND==1{a[$2]=$4;} ARGIND==2{type=a[$1]; if(type=="") type="Others"; count[type]+=1;}
+ END{for(type in count) print type, count[type];}' rfam_anno_class.txt Rj_genome.tblout.final > infernal.result
+##rfam_anno_class.txt的第四列:a=$4，而a[$2]=$4则是第四列的第2个元素就是rRNA
+-------------
+LSU_rRNA_eukarya
+LSU_rRNA_eukarya
+LSU_rRNA_eukarya
+LSU_rRNA_bacteria
+LSU_rRNA_bacteria
+LSU_rRNA_bacteria
+LSU_rRNA_bacteria
+SSU_rRNA_eukarya
+SSU_rRNA_eukarya
+----------
+
+##rna.tblout.final第1列：type=a[$1]
+-------------
+rRNA
+rRNA
+snRNA;
+snRNA;
+tRNA
+
+snRNA;
+ribozyme
+ribozyme
+------------
+
+###结果：
+-----------------------
+ tRNA	518
+ ribozyme	79
+Others	105
+ miRNA	120
+ rRNA	8257
+ CRISPR	1
+ sRNA	1
+ snRNA	1714
+ ----------------------
+
+###统计长度
+awk 'BEGIN{OFS=FS="\t"}ARGIND==1{a[$2]=$4;}ARGIND==2{type=a[$1]; if(type=="") type="Others"; if($6=="-")len[type]+=$4-$5+1;if($6=="+")len[type]+=$5-$4+1}END{for(type in len) print type, len[type];}' rfam_anno_class.txt Rj_genome.tblout.final >infernal_length.result
+-------------------------
+Others	9612
+ tRNA	37996
+ ribozyme	5189
+ miRNA	13863
+ rRNA	7619321
+ CRISPR	25
+ sRNA	366
+ snRNA	190191
+------------------------
+
+#######2. 安装trnaSE
+wget http://trna.ucsc.edu/software/trnascan-se-2.0.0.tar.gz
+tar xzvf trnascan-se-2.0.0.tar.gz
+cd tRNAscan-SE-2.0/
+./configure --prefix=$(pwd)
+make
+
+编译成功后，需要设置如下的环境变量
+export PATH=/home/lx_sky6/yt/soft/tRNAscan-SE-2.0/bin:$PATH
+export PERL5LIB=/home/lx_sky6/yt/soft/tRNAscan-SE-2.0/lib:$PERL5LIB
+
+另外，该软件依赖infernal，需要将infernal的可执行程序拷贝到bin目录下
+cp infernal-1.1.2-linux-intel-gcc/binaries/*  ./bin
+
+为了确保程序的正确运行，需要编辑tRNAscan-SE.conf文件，修改以下配置
+# default paths
+bin_dir: /home/lx_sky6/yt/soft/tRNAscan-SE-2.0/bin
+lib_dir: /home/lx_sky6/yt/soft/tRNAscan-SE-2.0/lib
+infernal_dir: /home/lx_sky6/yt/soft/infernal-1.1.2-linux-intel-gcc/binaries/
+并把tRNAsan-SE.conf拷贝到./bin目录下
+cp tRNAscan-SE.conf bin/
+
+cd  /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/13-ncRNA/2-trna
+export PATH=/home/lx_sky6/yt/soft/tRNAscan-SE-2.0/bin:$PATH
+export PERL5LIB=/home/lx_sky6/yt/soft/tRNAscan-SE-2.0/lib:$PERL5LIB
+
+
+/home/lx_sky6/yt/soft/tRNAscan-SE-2.0/tRNAscan-SE -b trnascan.bed -o trna.out -f trna.structure -s trna.isospecific -m trna.stats -l log.txt -H -y --detail /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/8-repeats/genome.Rhodiola_juparensis.fa
+/home/lx_sky6/yt/soft/tRNAscan-SE-2.0/bin/EukHighConfidenceFilter -i trna.out -s trna.isospecific -o . -p filter
+cat filter.out | grep "high confidence set" > trna.final.out
+
+## 3.merge infernal and tRNAscan results
+cd /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/13-ncRNA
+cat 3-infernal/Rj_genome.tblout.final |grep -v 'tRNA' | sed '1d' | sed -e "s/^/Infernal\t/g" -e "s/^/.\t/g" -e "s/       RF/\tNote=Rfam_accession_RF/g" | awk '{print $5,$2,$3,$6,$7,$9,$8,$1,$4}' | sed "s/ /\t/g"  > infernal.gff3 ##大空格
+##RF前面是tab不是空格
+cat 2-trna/trna.final.out |awk '{print $1, $2}' | sed "s/^/.tRNA - /g"|awk '{print $3, $1, $4, $2}' | sed "s/ //g" > trna.id
+for id in $(cat trna.id); do strand=$(grep "$id" 2-trna/trnascan.bed|awk '{print $6}');echo "$id $stand"|grep "$1" >>trna.strand;done
+paste 2-trna/trna.final.out trna.strand | sed -e "s/^/tRNAscan\t/g" -e "s/^/.\t/g"|awk '{print $3,$2,$7,$5,$6,$11,$21,$1}'| sed "s/ /\t/g" | sed "s/tRNAscan\t/tRNAscan\ttRNA-/g" >t1
+cat 2-trna/trna.final.out |awk '{print $6}' | sed "s/^/Note=Anticodon_/g"  >t2
+paste t1 t2 >tRNAscan.gff3
+cat *.gff3|sort -k1 -k3|sed '1i ##the score numbers of column 6 are infernal scores' | sed '1i ##non-coding RNAs in Rhodiola_juparensis'|sed '1i ##gff-version 3' > ncRNAs.gff3
+
+##说明：
+------
+paste 2-trna/trna.final.out trna.strand | sed -e "s/^/tRNAscan\t/g" -e "s/^/.\t/g"|awk '{print $3,$2,$7,$5,$6,$11,$21,$1}'
+###Chr1 tRNAscan Ile 677656 677729 85.9 + .
+paste 2-trna/trna.final.out trna.strand | sed -e "s/^/tRNAscan\t/g" -e "s/^/.\t/g"|awk '{print $3,$2,$7,$5,$6,$11,$21,$1}'| sed "s/ /\t/g" | sed "s/tRNAscan\t/tRNAscan\ttRNA-/g"
+###Chr1	tRNAscan	tRNA-Ile	677656	677729	85.9	+	.
+-------
+
+
+## 14. orthofinder
+#simplify the sequence name
+
+ls 1-proteins-raw/*|sed 's/.fa//g' |sed 's/1-proteins-raw\///g' >species.list
+for species in $(cat species.list); do cat 1-proteins-raw/$species.fa | seqkit seq -n | awk '{print $1}' | sed "s/^/$species-/g" > t1; cat 1-proteins-raw/$species.fa | seqkit seq -s -w 0 > t2; paste t1 t2 | seqkit tab2fx | seqkit seq -w 0 > $species.fa; rm t1 t2; done
+
+#remove th redundant protein sequences
+export PATH=/home/lx_sky6/software/miniconda3/bin/:$PATH
+cd /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/14-orthofinder
+for species in $(cat species.list); do cd-hit -i $species.fa -o 2-proteins/$species.fa -c 0.99 -n 5 -M 280000 -d 0 -T 16; done
+##注意用cd-hit过滤（34433）和get_longest_pep.py过滤（27445）的结果不同，自己抉择(以拟南芥测试)
+
+sed -i "s/*//g" 2-proteins/*fa && sed -i "s/ //g" 2-proteins/*fa
+rm *fa 2-proteins/*clstr
+
+orthofinder -f 2-proteins -t 20 -a 20 -S diamond -og
+## mv 2-proteins/OrthoFinder/Results* ./ && rm -rf proteins/OrthoFinder
+
+cd Results_Feb12/
+mkdir statistics && cd statistics
+#the universal orthogroups present in all species
+cat ../Orthogroups/Orthogroups.GeneCount.tsv|tail -n +2 | grep -v " 0" | cut -f 1  >universal_orthogroups.list ##8090 ##大空格
+
+#universal single-copy orthogroups/genes
+ls ../Single_Copy_Orthologue_Sequences/*| cut -d "/" -f 3|sed "s/.fa//g" > single-copy.list  ##147
+for num in $(seq 11); do echo '147' >> 1-single-copy; done
+#universal multi-copy orthogroups
+cat universal_orthogroups.list | grep -v -f single-copy.list > multi-copy.list  ##7943
+
+#multi-copy genes/orthologs for each species
+for family in $(cat multi-copy.list); do cat ../Orthogroup_Sequences/$family.fa >> temp; done
+for species in $(cat ../../species.list); do grep -c "$species" temp >> 2-multi-copy; done
+
+##orthogroups only present in all Rhodiola species
+cat ../Orthogroups/Orthogroups.GeneCount.tsv|tail -n +2 | cut -d "  " -f1,7,8,9,10|grep -v  " 0    "|cut -d "     " -f 1 > temp.list ##13516
+
+for family in $(cat temp.list); do a=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $2}'); b=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $3}'); c=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $4}'); d=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $5}'); e=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $6}'); f=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $11}'); g=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $12}'); test "$a" = 0 -a "$b" = 0 -a "$c" = 0 -a "$d" = 0 -a "$e" = 0 -a "$f" = 0 -a "$g" = 0   && echo $family >> Rhodiola.orthogroups.list; done  
+#（test 测试 -a并且 -o或者）对于6.7.10.11	中出现的OG,对应的OG赋值给其他物种，test测试对于的其他物种OG都是否为0，若成了则打印OG.
+##　expr1 -a expr2 如果 expr1 和 expr2 评估为真，则为真
+##　expr1 -o expr2 如果 expr1 或 expr2 评估为真，则为真
+cat Rhodiola.orthogroups.list | wc -l  ###754
+for family in $(cat Rhodiola.orthogroups.list); do cat ../Orthogroup_Sequences/$family.fa >> Rhodiola.orthogroups.fa; done
+for species in $(cat ../../species.list); do grep -c "$species" Rhodiola.orthogroups.fa >> 3-Rhodiola; done
+
+
+
+for family in $(cat temp.list); do a=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $2}'); b=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $3}'); c=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $5}'); d=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $6}'); e=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $7}'); f=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $9}'); g=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $10}'); h=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $11}'); i=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $13}'); g=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $14}'); k=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $15}'); l=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $16}'); m=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $17}'); n=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $18}'); o=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $19}'); p=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $20}'); q=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $21}'); test "$a" = 0 -a "$b" = 0 -a "$c" = 0 -a "$d" = 0 -a "$e" = 0 -a "$f" = 0 -a "$g" = 0   -a "$h" = 0 -a "$i" = 0 -a "$j" = 0 -a "$k" = 0 -a "$l" = 0 -a "$m" = 0 -a "$n" = 0 -a "$o" = 0 -a "$p" = 0 -a "$q" = 0   && echo $family >> dianzhuan.orthogroups.list; done 
+
+
+
+
+
+
+#Number of genes in species-specific orthogroups
+cat ../Comparative_Genomics_Statistics/Statistics_PerSpecies.tsv| sed -n '10p' | sed 's/Number of genes in species-specific orthogroups\t//g' | sed "s/\t/\n/g" |  col -b >4-species-specific
+## col -b ：过滤掉所有的控制字符，包括RLF和HRLF。
+
+
+#number of genes in the remaining orthogroups
+cat ../Comparative_Genomics_Statistics/Statistics_PerSpecies.tsv | sed -n '3p' | sed "s/Number of genes in orthogroups\t//g" | sed "s/\t/\n/g" | col -b > num1
+paste 1-single-copy 2-multi-copy 3-Rhodiola 4-species-specific | sed "s/\t/\+/g" | bc > num2
+paste num1 num2 | sed "s/\t/-/g" | bc > 5-remaining
+rm num*
+
+
+#Number of unassigned genes
+cat ../Comparative_Genomics_Statistics/Statistics_PerSpecies.tsv | sed -n '4p' |sed 's/Number of unassigned genes\t//g' | sed "s/\t/\n/g" | col -b  > 6-unassigned_genes
+
+
+## Number of genes in Rhodiola_juparensis-specifeic_orthogroup
+cat ../Orthogroups/Orthogroups.GeneCount.tsv|tail -n +2 | cut -d "      " -f1,7,8,9,10|grep -v '        0       0       0       0' >Rhodiola.orthogroups.tsv ##22092
+cat Rhodiola.orthogroups.tsv | tail -n +2 | cut -d "        " -f1,3|grep -v '   0' | cut -d "   " -f 1 >temp_RJ.list
+
+for family in $(cat temp_RJ.list); do a=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv  | awk '{print $2}'); b=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $3}'); c=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $4}'); d=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $5}'); e=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $6}'); f=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $7}'); g=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $9}'); h=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $10}'); i=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $11}'); j=$(grep "$family" ../Orthogroups/Orthogroups.GeneCount.tsv | awk '{print $12}');test "$a" = 0 -a "$b" = 0 -a "$c" = 0 -a "$d" = 0  -a "$e" = 0 -a "$f" = 0 -a "$g" = 0 -a "$h" = 0 -a "$i" = 0 -a "$j" = 0  && echo $family >> Rhodiola_juparensis.orthogroups.list; done
+less Rhodiola_juparensis.orthogroups.list|wc -l ##374
+for family in $(cat Rhodiola_juparensis.orthogroups.list); do cat ../Orthogroup_Sequences/$family.fa >> Rhodiola_juparensis.orthogroups.fa; done
+cat Rhodiola_juparensis.orthogroups.fa|grep '>'|sed 's/>Rhodiola_juparensis-//g' >RJ-specific.id
+for num in $(seq 11); do echo '0' >> 7-RJ-specific; done
+##修改为374
+
+###{这样也可以}
+##cat ../Orthogroups/Orthogroups.GeneCount.tsv |awk '{print $1,$2,$3,$4,$5,$6,$7,$9,$10,$11,$12,$8}'|grep -v ' 0$'|grep ' 0 0 0 0 0 0 0 0 0 0 ' |awk '{print $1"\t"$12}' >RJ-specific_OG2number.id ##374个
+##cat RJ-specific_OG2number.id|awk '{print $1}' >RJ-specific_OG.id
+##for family in $(cat RJ-specific_OG.id); do cat ../Orthogroup_Sequences/$family.fa >> tmp_Rj_specific.fa; done
+##cat Rhodiola_juparensis.orthogroups.fa|grep '>'|sed 's/>Rhodiola_juparensis-//g' |sed 's/Rhodiola_juparensis-//g' >RJ-specific_OG.final
+###
+
+
+
+
+##汇总
+paste ../../species.list 1* 2* 3* 4* 5* 6* 7*| sed  "1i\Species\tSingle-copy orthologs\tMulti-copy orthologs\tCommon genes unique to Rhodiola\tSpecies-specific genes\tOther orthologs\tUnassigned genes\tRhodiola_juparensis-specific genes" > statistics.txt
+
+
+
+研究发现SlC3H39与SlSEC1与结合，并被SISEC1介导发生O-GlcNAc糖基化修饰，提高自身稳定性，从而介导植物的耐寒性。(Rjup特有基因的GO富集)
+GO:0006270	biological_process	DNA replication initiation	3	9.74979918284835e-05
+GO:0015074	biological_process	DNA integration	4	0.00016903507193329872
+GO:0006887	biological_process	exocytosis	3	0.00034516417257470373
+GO:0006493	biological_process	protein O-linked glycosylation	2	0.00036137679884129206
+GO:0009298	biological_process	GDP-mannose biosynthetic process	2	0.00036137679884129206
+GO:0051781	biological_process	positive regulation of cell division	2	0.0008894584777288458
+GO:0006555	biological_process	methionine metabolic process	2	0.0008894584777288458
+GO:0008612	biological_process	peptidyl-lysine modification to peptidyl-hypusine	2	0.0008894584777288458
+GO:0007129	biological_process	synapsis	3	0.001282155562372013
+GO:0006412	biological_process	translation	11	0.0024048574935498705
+GO:0030422	biological_process	production of siRNA involved in RNA interference	2	0.002586403542931111
+GO:0004725	molecular_function	protein tyrosine phosphatase activity	2	0.002586403542931111
+GO:0009737	biological_process	response to abscisic acid	2	0.000696698818318092
+GO:0004523	molecular_function	RNA-DNA hybrid ribonuclease activity	2	3.601266110029643e-05
+GO:0006310	biological_process	DNA recombination	2	2.0132238619865522e-05
+
+
+
+#extract 147 single copy orthologs
+cd tree/
+ls ../Results*/Single_Copy_Orthologue_Sequences/ | cut -d "/" -f 4 | sed "s/.fa//g" > loci.list
+
+cd tree/0-raw/
+for loci in $(cat ../loci.list); do cat ../../Results_*/Single_Copy_Orthologue_Sequences/$loci.fa | seqkit seq -n | cut -d "-" -f 1 > t1; cat ../../Results_*/Single_Copy_Orthologue_Sequences/$loci.fa | seqkit seq -s -w 0 > t2; paste t1 t2 | seqkit tab2fx > $loci.fa; rm t1 t2; done
+#phylogenetic tree
+cd tree/
+mkdir 1-mafft 2-trim 3-symtest 4-ML
+#align the sequences
+for gene in $(sed -n '1,300p' loci.list); do /home/lx_sky6/yt/soft/miniconda3/envs/orthofinder/bin/linsi --thread 24  0-raw/$gene.fa > 1-mafft/$gene.mafft.fa; done
+
+#trim the alignments
+cd 2-trim
+for gene in $(cat ../loci.list); do java -jar /home/lx_sky6/yt/soft/BMGE/bmge/BMGE-1.12/BMGE.jar -i ../1-mafft/$gene.mafft.fa -t AA -of $gene.fas >> ../log.trim; done
+perl /home/lx_sky6/software/FASconCAT-G/FASconCAT-G_v1.05.1.pl -s -l
+
+
+cd 3-symtest
+mv ../2-trim/FcC* ./
+iqtree -s FcC_supermatrix.fas -p FcC_supermatrix_partition.txt --symtest-remove-bad --symtest-pval 0.05 #stop the computation once the symtest finished, p-value can be 0.01-0.1
+cat FcC_supermatrix_partition.txt.bad.nex | grep "charset" | cut -d " " -f 4| sed "s/.aa//g" > symtest.loci.list
+#14 loci were removed and 133were left
+rm *gz
+
+
+##4-ML
+cd 4-ML/loci
+for loci in $(cat ../../3-symtest/symtest.loci.list); do cp ../../2-trim/$loci.fas ./; done
+perl /home/lx_sky6/software/FASconCAT-G/FASconCAT-G_v1.05.1.pl -s -l
+mv FcC* ../ && cd ..
+
+#reroot the outgroup as the first taxon in the fas file
+echo 'Oryza_sativa' >list
+cat *fas | seqkit grep -f list | seqkit seq -u -w 0 > outgroup.fa (.fas为FcC_supermatrix.fas)
+cat *fas | seqkit grep -v -f list | seqkit seq -u -w 0 > ingroup.fa
+cat outgroup.fa ingroup.fa > FcC_supermatrix.fas
+rm ingroup* outgroup* list
+iqtree -s FcC_supermatrix.fas -p FcC_supermatrix_partition.txt -m MFP --mset LG --msub nuclear --rclusterf 10 -B 1000 --alrt 1000 -T AUTO  
+ 
+ 
+ 
+ ####astral合并orthofinder的结果(iqtree和astral选择一个)
+ cd Astral
+ cat ../Results_Feb16/Orthogroups/Orthogroups_SingleCopyOrthologues.txt|while read id; do cat ../Results_Feb16/Gene_Trees/$id\_tree.txt|awk '{print $0}'; done >Single_Copy.trees###{print $0}自动给每行加\n
+ sed -i 's/\([(,]\{1\}[A-Za-z]\+_[A-Za-z]\+\)_[^:]\+/\1/g' Single_Copy.trees 
+ ##第一个（）表示取回，\1表示取回的第一部分(Kalanchoe_fedtschenkoi_Kalanchoe_fedtschenkoi:0.00797149)
+ =sed -r 's/([(,]{1}[A-Za-z]+_[A-Za-z]+)_[^:]+/\1/g' Single_Copy.trees
+ java -jar /home/lx_sky6/software/ASTRAL/astral.5.7.8.jar -i Single_Copy.trees -o Astral_output.tree 2>out.log
+
+((((Arabidopsis_thaliana,((Sedum_album,((Rhodiola_kirilowii,Rhodiola_sacra),(Rhodiola_crenulata,Rhodiola_juparensis))),(Kalanchoe_laxiflora,Kalanchoe_fedtschenkoi))),Vitis_vinifera)'>1.098<1.244',Coptis_chinensis)'>1.260<1.324',Oryza_sativa)'>1.421<1.653';
+
+
+
+
+
+#estimate divergence time using mcmctree
+cd 5-mcmctree
+##(((((Arabidopsis_thaliana,((Sedum_album,((Rhodiola_kirilowii,Rhodiola_sacra),(Rhodiola_crenulata,Rhodiola_juparensis))),(Kalanchoe_laxiflora,Kalanchoe_fedtschenkoi))),Vitis_vinifera)'>1.098<1.244',Coptis_chinensis)'>1.260<1.324',Oryza_sativa),Amborella_trichopoda)'>1.799<2.049';
+
+##((((Arabidopsis_thaliana,((Sedum_album,((Rhodiola_kirilowii,Rhodiola_sacra),(Rhodiola_crenulata,Rhodiola_juparensis))),(Kalanchoe_laxiflora,Kalanchoe_fedtschenkoi))),Vitis_vinifera)'>1.098<1.244',Coptis_chinensis)'>1.260<1.324',Oryza_sativa)'>1.421<1.653';
+
+
+
+
+mkdir 0-phylip
+for loci in $(cat ../3-symtest/symtest.loci.list); do readal -in ../2-trim/$loci.fas -out 0-phylip/$loci.phy -phylip3.2; done
+cat 0-phylip/*phy > input.phy
+mcmctree mcmctree.ctl ##(ndata=129个单拷贝)
+
+#for the protein sequences
+rm out.BV rst*
+cp /home/lx_sky6/software/paml4.9j/dat/lg.dat .
+for file in tmp*ctl; do sed -i "s/model = 0/model = 2/g" $file; sed -i "s/aaRatefile = /aaRatefile = lg.dat/g" $file; sed -i "s/method = 0/method = 1/g" $file; done
+for file in tmp*ctl; do codeml $file; cat rst2 >> in.BV; done
+
+#re-run using "usedata = 2" to finish the final step
+cd 2-divergence
+cp ../1-BV/in.BV 1-run/
+mcmctree mcmctree.ctl
+
+cp ../1-BV/in.BV 2-run/
+mcmctree mcmctree.ctl
+
+#repeat the run at least twice
+#check the convergence "mcmc.txt" using TRACER
+#final results in FigTree.tre
+
+
+
+
+## 15 r8s
+@@@在python2条件下运行
+cd ~/yt/20230106_baimaike/0105_YC_hifi/15-r8s
+seqkit stat ../14-orthofinder/Results_Feb23/MultipleSequenceAlignments/SpeciesTreeAlignment.fa
+##format  type     num_seqs    sum_len  min_len  avg_len  max_len
+../../Results_Feb23/MultipleSequenceAlignments/SpeciesTreeAlignment.fa  FASTA   Protein        11  5,665,935  515,085  515,085  515,085
+
+###去掉枝长等内容存入input.tree
+((((Arabidopsis,((Sedum,((kirilowii,sacra),(crenulata,juparensis))),(laxiflora,fedtschenkoi))),Vitis),Coptis),Oryza);
+
+python /home/lx_sky6/software/CAFE5/tutorial/prep_r8s.py -i input.tree -o r8s_ctl_file.txt -s  515085 -p '((((Arabidopsis,((Sedum,((kirilowii,sacra),(crenulata,juparensis))),(laxiflora,fedtschenkoi))),Vitis),Coptis),Oryza);' -c '149.1146'
+####modify the ctl file
+/home/lx_sky6/yt/soft/r8s1.81/src/r8s  -b -f r8s_ctl_file.txt > r8s_tmp.txt
+******
+
+#NEXUS
+begin trees;
+tree nj_tree = [&R] ((((Arabidopsis,((Sedum,((kirilowii,sacra),(crenulata,juparensis))),(laxiflora,fedtschenkoi))),Vitis),Coptis),Oryza);
+End;
+begin rates;
+blformat nsites=515085 lengths=persite ultrametric=no;
+collapse;
+mrca root Arabidopsis Sedum kirilowii sacra crenulata juparensis laxiflora fedtschenkoi Vitis Coptis Oryza;
+constrain taxon=root minage=108.155  maxage=169.862;
+divtime method=pl algorithm=tn cvStart=0 cvInc=0.5 cvNum=8 crossv=yes;
+describe plot=chronogram;
+describe plot=tree_description;
+end;
+******
+
+
+ tail -n 1 r8s_tmp.txt | cut -c 16- > r8s_ultrametric.txt
+ 
+
+ 
+ 
+ 
+ 
+ #gene family evolution using CAFE4 and 5
+#prepare a binary, rooted, ultrametric tree
+cd 14-cafe
+cat ../14-orthofinder/Results_Feb23/Orthogroups/Orthogroups.GeneCount.tsv | sed "s/^/\t/g" | sed "1s/\tOrthogroup/Description\tID/" | cut -d "        " -f 1-13 > data.txt
+cp ../14-orthofinder/tree/5-mcmctree/2-divergence/2run/FigTree.tre ./  #revise the tree format and the time scale (X100)
+##@@@@@@@
+((((Arabidopsis_thaliana: 89.1232, ((Sedum_album: 27.0467, ((Rhodiola_kirilowii: 3.6284, Rhodiola_sacra: 3.6284) : 0.2130, (Rhodiola_crenulata: 3.4106, Rhodiola_juparensis: 3.4106) : 0.4308) : 23.2054) : 6.8303, (Kalanchoe_laxiflora: 1.4344, Kalanchoe_fedtschenkoi: 1.4344) : 32.4427) : 55.2461) : 10.8913, Vitis_vinifera: 100.0145) : 17.4967, Coptis_chinensis: 117.5112): 31.6034, Oryza_sativa: 149.1146);
+###@@@@@@
+/home/lx_sky6/yt/soft/CAFExp-master/bin/cafexp -i data.txt -t FigTree.tre -p -k 3 -o gamma
+/home/lx_sky6/yt/soft/CAFExp-master/bin/cafexp -i data.txt -t FigTree.tre -p -o base
+###Maximum possible lambda for this topology: 0.0067062514334612
+
+##cafe4
+##no "_" in species name
+##把树文件和data里面的_删除，并保持一致()
+/home/lx_sky6/software/CAFE-4.2.1/bin/cafe
+load -i data.rename.txt -p 0.01 -t 16 -l log.txt -r 1000
+tree ((((Arabidopsis:89.1232,((Sedum:27.0467,((kirilowii:3.6284,sacra:3.6284):0.2130,(crenulata:3.4106,juparensis:3.4106):0.4308):23.2054):6.8303,(laxiflora:1.4344,fedtschenkoi:1.4344):32.4427):55.2461):10.8913,Vitis:100.0145):17.4967,Coptis:117.5112):31.6034,Oryza:149.1146)
+lambdamu -s -t ((((1,((1,((1,1)1,(1,1)1)1)1,(1,1)1)1)1,1)1,1)1,1) #lambdamu can be used to separate birth and death parameters
+lambda -l 0.0067062514334612
+report report.lambda
+
+
+
+
+
+######311超度量树计算(报错)
+/home/lx_sky6/software/CAFE-4.2.1/bin/cafe
+load -i data.rename.txt -p 0.01 -t 40 -l log.txt -r 1000
+tree ((((((((kirilowii:18.483689,sacra:18.483689):1.518222,(crenulata:19.415057,juparensis:19.415057):0.586853):17.974391,Sedum:37.976302):41.738502,(laxiflora:58.457837,fedtschenkoi:58.457837):21.256966):15.562499,Arabidopsis:95.277302):10.745566,Vitis:106.022868):47.147783,Coptis:153.170651):10.345461,Oryza:163.516112)
+lambdamu -s -t ((((((((1,1)1,(1,1)1)1,1)1,(1,1)1)1,1)1,1)1,1)1,1) #lambdamu can be used to separate birth and death parameters
+lambda -l 0.0067062514334612
+report report.lambda
+##(py27环境)
+python /home/lx_sky6/yt/soft/cafe_script/Fulton_python_scripts/cafetutorial_report_analysis.py -i report.lambda.cafe -o summary_lambda
+
+
+
+
+
+##获得CAFE labeled tree:	
+((((Arabidopsis<0>,((Sedum<2>,((kirilowii<4>,sacra<6>)<5>,(crenulata<8>,juparensis<10>)<9>)<7>)<3>,(laxiflora<12>,fedtschenkoi<14>)<13>)<11>)<1>,Vitis<16>)<15>,Coptis<18>)<17>,Oryza<20>)<19>
+
+###由于matlab的问题，画不出来
+python /home/lx_sky6/yt/soft/cafe_script/Fulton_python_scripts/cafetutorial_draw_tree.py -i summary_lambda_node.txt -t '((((Arabidopsis:89.1232,((Sedum:27.0467,((kirilowii:3.6284,sacra:3.6284):0.2130,(crenulata:03.4106,juparensis:3.4106):0.4308):23.2054):6.8303,(laxiflora:1.4344,fedtschenkoi:1.4344):32.4427):55.2461):10.8913,Vitis:100.0145):17.4967,Coptis:117.5112):31.6034,Oryza:149.1146)' -d '((((Arabidopsis<0>,((Sedum<2>,((kirilowii<4>,sacra<6>)<5>,(crenulata<8>,juparensis<10>)<9>)<7>)<3>,(laxiflora<12>,fedtschenkoi<14>)<13>)<11>)<1>,Vitis<16>)<15>,Coptis<18>)<17>,Oryza<20>)<19>'  -o tree_rapid.pdf -y Rapid
+
+cat ./summary_lambda_fams.txt|grep 'juparensis' | sed "s/,/\n/g" |grep "+" | cut -d "[" -f 1 > expansion.list
+
+
+cat ../cafe4/summary_lambda_fams.txt|grep 'juparensis' | sed "s/,/\n/g" |grep "+" | cut -d "[" -f 1 > expansion.list
+##p=0.05时，存在1359expanded families
+cat ./summary_lambda_fams.txt|grep 'juparensis' | sed "s/,/\n/g" |grep "+" | cut -d "[" -f 1 > expansion.list
+##p=0.01时，存在1312expanded families
+
+cat summary_lambda_fams.txt|grep 'juparensis' | sed "s/,/\n/g" |grep "-" | cut -d "[" -f 1 > contruction.list
+##p=0.05, 126 construction
+
+cat summary_lambda_fams.txt|grep 'juparensis' | sed "s/,/\n/g" |grep "-" | cut -d "[" -f 1 >contruction.list
+p=0.01, 120construction
+
+
+
+
+##获取扩张的og
+cd /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/14-cafe/expansion
+for id in $(cat expansion.list); do cat ../../14-orthofinder/Results_Feb23/Orthogroups/Orthogroups.txt | grep "$id" | sed "s/ /\n/g" | grep 'Rhodiola_juparensis' >$id.list; echo "$id $(cat $id.list|wc -l)" >>gene.number; done
+cat OG00*.list >all_expansion.id
+sed -i 's/^Rhodiola_juparensis-Rhodiola_juparensis-//g' all_expansion.id
+
+
+
+##获取收缩的og
+cd /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/14-cafe/construction
+for id in $(cat contruction.list); do cat ../../14-orthofinder/Results_Feb23/Orthogroups/Orthogroups.txt | grep "$id" | sed "s/ /\n/g" | grep 'Rhodiola_juparensis' >$id.list; echo "$id $(cat $id.list|wc -l)" >>gene.number; done
+
+
+## 15. enrichment
+
+#GO enrichment 
+cd /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/15-enrichment/GO-specific
+### 1.obtain the background file (the whole genome)
+cat ../../11-eggnog/Rj_annotation.emapper.annotations ../../11-interproscan/genome.iprscan.tsv| grep "GO:" | awk '{print $1}' | sort|uniq  >all_gene_with_go.list
+## 21996
+
+for gene in $(cat all_gene_with_go.list)
+	do
+		cat ../../11-eggnog/Rj_annotation.emapper.annotations|grep "$gene" | grep "GO:" | cut -d "    " -f10|sed "s/,/\n/g"> temp.list
+		cat ../../11-interproscan/genome.iprscan.tsv| grep "$gene" | grep "GO:" | cut -d "    " -f14 |sed "s/|/\n/g" >> temp.list
+		cat temp.list | sort | uniq | sed "s/$/\t$gene/g" >> term2gene.txt
+		rm temp.list
+	done
+##最新eggnog的go在第10行
+
+### 2. cat go-basic.obo | sed -n "/^id: GO:/,/^namespace:/p"| awk '{if(NR%3!=0)ORS=" ";else ORS="\n"}1' | sed "s/id: //g" | sed "s/ name: /\t/g" | sed "s/ namespace: /\t/g" > GO.descriptions
+ln -s /home/lx_sky6/yt/database/GO/GO.descriptions ./
+get description from the TBtools GO name Parse function or extract from go-basic.obo (website of GO)
+cat ./GO.descriptions | cut -d "  " -f 1,2 > term2name.txt
+
+### 3.get the list of candidate (target) gene set
+##这里自己准备数据集，可以是扩张基因，物种特异性基因，收缩基因等
+ln -s ~/yt/20230106_baimaike/0105_YC_hifi/14-orthofinder/Results_Feb16/statics/Rhodiola.orthogroups-Rhodiola_juparensis.id ./Rhodiola.orthogroups-Rhodiola_juparensis.id ####Rhodiola属共有的基因
+
+ln -s ../../14-orthofinder/Results_Feb16/statics/Rhodiola_juparensis.orthogroups-specific.id ./Rhodiola_juparensis.orthogroups-specific.id ##Rhodiola_juparensis 特有的基因
+
+
+### GO富集
+#R package 'clusterProfiler'
+library(tidyverse)
+library(clusterProfiler)
+
+##sed -i 's/>Rhodiola_juparensis-//g'  Rhodiola.orthogroups-Rhodiola_juparensis.id ##记得把之前加的>Rhodiola_juparensis-去掉。
+gene <- read_delim("Rhodiola.orthogroups-Rhodiola_juparensis.id", ",", escape_double = FALSE, col_names = FALSE, trim_ws = TRUE)
+term2gene <- read_delim("term2gene.txt", "\t", escape_double = FALSE, col_names = FALSE, trim_ws = TRUE)
+term2name <- read_delim("term2name.txt", "\t", escape_double = FALSE, col_names = FALSE, trim_ws = TRUE)
+x <- enricher(gene,TERM2GENE=term2gene,TERM2NAME=term2name,pvalueCutoff = 0.05, pAdjustMethod = "BH", qvalueCutoff = 0.05)
+barplot(x, showCategory=20)
+dotplot(x, showCategory=20)
+
+
+### Rhodiola.orthogroups特有基因
+cd GO-specific
+gene = read_csv("Rhodiola_juparensis.orthogroups-specific.id", 
+                  col_names = FALSE)
+term2gene <- read_delim("term2gene.txt", "\t", escape_double = FALSE, col_names = FALSE, trim_ws = TRUE)
+
+term2name <- read_delim("term2name.txt", "\t", escape_double = FALSE, col_names = FALSE, trim_ws = TRUE)
+
+
+x <- enricher(gene$X1,TERM2GENE=term2gene,TERM2NAME=term2name,pvalueCutoff = 0.05, pAdjustMethod = "BH", qvalueCutoff = 0.05)
+barplot(x, showCategory=20)
+dotplot(x, showCategory=20)
+
+
+
+
+##KEGG enrich
+### 1. obtain the background file (the whole genome)
+cd KEGG-specific
+cat ../../11-eggnog/Rj_annotation.emapper.annotations | tail -n +5 | grep ",map" | cut -d "    " -f 1 > all_gene_with_ko.list
+##9936
+for gene in $(cat all_gene_with_ko.list); do cat ../../11-eggnog/Rj_annotation.emapper.annotations | grep "$gene" | cut -d "   " -f 13 | sed "s/,map/\t/g" | cut -d "  " -f 1 | sed "s/,/\n/g" | sed "s/$/\t$gene/g" >> term2gene.txt; done
+
+### 2. get KO orthology from https://www.genome.jp/kegg-bin/download_htext?htext=ko00001&format=htext&filedir=
+cat ko00001.keg |grep '\[PATH:'|sed 's/^.\{11\}//g'| sed "s/]//g"|sed "s/ \[PATH:/\t/g"|cut -d "   " -f 2 > c1
+cat ko00001.keg | grep '\[PATH:' | sed "s/^.\{11\}//g" | sed "s/]//g" | sed "s/ \[PATH:/\t/g" | cut -d "   " -f 1  >c2
+paste c1 c2 > term2name.txt
+
+###或者直接现成的
+ln -s /home/lx_sky6/yt/database/KEGG/plant_pathway2name ./term2name.txt
+
+###3. get the list of candidate (target) gene set
+ln -s ~/yt/20230106_baimaike/0105_YC_hifi/14-orthofinder/Results_Feb16/statics/Rhodiola.orthogroups-Rhodiola_juparensis.id ./Rhodiola.orthogroups-Rhodiola_juparensis.id ##Rhodiola属共有的基因
+
+ln -s ../../14-orthofinder/Results_Feb16/statics/Rhodiola_juparensis.orthogroups-specific.id ./Rhodiola_juparensis.orthogroups-specific.id ##Rhodiola_juparensis 特有的基因
+
+
+
+
+### 4. KEGG富集
+#R package 'clusterProfiler'
+library(clusterProfiler)
+pathway2gene =read_delim("term2gene.txt", "\t", escape_double = FALSE, col_names = FALSE, trim_ws = TRUE)
+pathway2name= read_delim("term2name.txt", "\t", escape_double = FALSE, col_names = FALSE, trim_ws = TRUE)
+gene <- read_delim("Rhodiola.orthogroups-Rhodiola_juparensis.id", ",", escape_double = FALSE, col_names = FALSE, trim_ws = TRUE)
+ekp <- enricher(gene$X1,
+                TERM2GENE = pathway2gene,
+                TERM2NAME = pathway2name,
+                pvalueCutoff = 0.05,
+                qvalueCutoff = 0.05)
+dotplot(ekp, showCategory = 20)
+
+
+
+
+
+
+
+##5. 扩张基因家族分析
+#####GO
+#get the list of candidate (target) gene set
+cd /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/15-enrichment/expansion
+for family in $(cat ../../14-cafe/expansion/expansion.list); do cat ../../14-orthofinder/Results_Feb23/Orthogroup_Sequences/$family.fa | grep "Rhodiola_juparensis" |sed "s/>Rhodiola_juparensis-Rhodiola_juparensis-//g" >> temp1.list; done
+
+cat ../GO-specific/all_gene_with_go.list | grep -f temp1.list | tr "\n" ","| sed "s/,$//g" >  gene.txt
+comm -12 temp1sort.list ../GO-specific/all_gene_with_go.sort.list >expansiongene_withGOanno.list
+
+library(clusterProfiler)
+library(tidyverse)
+gene <- read_csv("expansiongene_withGOanno.list", col_names = FALSE)
+term2gene <- read_delim("../GO-specific/term2gene.txt", "\t", escape_double = FALSE, col_names = FALSE, trim_ws = TRUE)
+term2name <- read_delim("../GO-specific/term2name.txt", "\t", escape_double = FALSE, col_names = FALSE, trim_ws = TRUE)
+x <- enricher(gene$X1,TERM2GENE=term2gene,TERM2NAME=term2name,pvalueCutoff = 0.05, pAdjustMethod = "BH", qvalueCutoff = 0.05)
+dotplot(x, showCategory=20)
+##写入文件
+write.table(x, file = "gene_GOexp_out.txt", sep = "\t",quote = FALSE)
+
+
+
+扩张基因与表达量关联
+cd /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/14-cafe5/Rjup/Specially_increase
+library(tidyverse)
+
+expan2count <- read_delim("expan2count", 
+                          "\t", escape_double = FALSE, trim_ws = TRUE)
+
+expanID2genename <- read_delim("expanID2genename.txt", 
+                               "\t", escape_double = FALSE, trim_ws = TRUE)
+
+
+tmp =left_join(expan2count,expanID2genename,by=c("ID"="ID")) %>% arrange(desc(count))
+write.table(tmp, file = "gene_count_name.txt", sep = "\t",quote = FALSE)
+
+
+
+
+
+
+
+
+
+#####KEGG
+pathway2gene =read_delim("../KEGG-specific/term2gene.txt", "\t", escape_double = FALSE, col_names = FALSE, trim_ws = TRUE)
+pathway2name= read_delim("../KEGG-specific/term2name.txt", "\t", escape_double = FALSE, col_names = FALSE, trim_ws = TRUE)
+ekp <- enricher(gene$X1,
+                TERM2GENE = pathway2gene,
+                TERM2NAME = pathway2name,
+                pvalueCutoff = 0.05,
+                qvalueCutoff = 0.05)
+write.table(ekp, file = "gene_KEGGexp_out.txt", sep = "\t",quote = FALSE)
+
+
+
+
+
+
+##16. circos
+#计算基因组文件中的染色体长度
+seqtk comp genome.Rhodiola_juparensis.fa |grep "^Chr" |awk '{print $1"\t"$2}' >genome.len
+#生成染色体文件
+awk '{print "chr\t-\t"$1"\t"$1"\t0\t"$2"\tchr"NR}' genome.len > RJ_karyotype.txt
+#生成窗口文件，窗口大小50kb
+bedtools makewindows -w 50000 -g genome.len > genome.window.bed
+#计算每个窗口平均GC含量
+seqtk subseq genome.Rhodiola_juparensis.fa genome.window.bed > genome.window.fasta
+seqtk comp genome.window.fasta |awk '{print $1 "\t" ($4+$5)/($3+$4+$5+$6)}' |awk -F ":|-" '{print $1"\t"$2"\t"$3"\t"$4}' >RJ_gc.txt
+#计算每个窗口基因条数
+#先将蛋白注释的gff文件转换成bed文件
+#在py_36环境中将gff转化为bed
+sed '/^HiC_scaffold/d' EVM.all.gff  >EVM.RJ.chromosome.gff (去掉染色体)
+##py_36
+convert2bed -i gff < EVM.RJ.chromosome.gff > RJ.bed 
+bedtools intersect -a genome.window.bed -b RJ.bed -c -F 0.1 > RJ_genecount.txt
+
+#计算每个窗口重复序列的含量
+####/home/lx_sky6/software/RepeatMasker/util/rmOutToGFF3.pl ../8-repeats/genome.Rhodiola_juparensis.fa.out > RJ_repeat.gff ##如果没有repeat.gff的话，将repeat序列的.out文件转化为gff文件
+##bedtools coverage -a genome.window.bed -b RJ_repeat.gff |awk '{print $1 "\t" $2 "\t" $3 "\t" $7}' >RJ_repeat.txt
+
+bedtools coverage -a genome.window.bed -b  ../7-repeat_toplevel/2-EDTA/genome.Carex_breviculmis.toplevel.fa.mod.EDTA.anno/genome.Carex_breviculmis.toplevel.fa.mod.EDTA.TEanno.gff3|  awk '{print $1 "\t" $2 "\t" $3 "\t" $7}' >Cbre_repeat.txt ##也可以直接利用edta的结果
+
+
+#生成共线性link文件，使用jcvi的.sample结果和徐老师的perl脚本
+conda activate jcvi
+python3 -m jcvi.formats.gff bed EVM.RJ.chromosome.gff -o RJ1.bed
+python3 -m jcvi.formats.gff bed EVM.RJ.chromosome.gff -o RJ2.bed
+python3 -m jcvi.formats.bed uniq RJ1.bed
+python3 -m jcvi.formats.bed uniq RJ2.bed
+
+sed -i 's/evm.TU/evm.model/g' RJ1.uniq.bed  ##EVM.RJ.chromosome.gff和RJ1.uniq.bed保持一致
+sed -i 's/evm.TU/evm.model/g' RJ2.uniq.bed
+
+mv RJ1.uniq.bed RJ1.bed
+mv RJ2.uniq.bed RJ2.bed
+
+awk '{print $4}' RJ1.bed | seqkit grep -f - Rjup_cds.fasta >RJ1.cds 
+awk '{print $4}' RJ1.bed | seqkit grep -f - Rjup_cds.fasta >RJ1.cds
+##蛋白/cds都可以，选择其1即可
+
+##比较
+python -m jcvi.compara.catalog ortholog --no_strip_names RJ1 RJ2
+#创建.sample文件
+python -m jcvi.compara.synteny screen --minspan=30 --simple RJ1.RJ2.anchors RJ1.RJ2.anchors.new
+
+#将.sample文件转换为links
+
+python /home/lx_sky6/software/miniconda3/envs/jcvi/simple2links.py RJ1.RJ2.anchors.simple
+#修改links的名称为RJ_link.txt
+mv RJ1.RJ2.anchors.simple_link.txt RJ_link.txt
+
+#准备配置文件，画circos图
+##1.circos.conf 2.ticks.conf 3.ideogram.conf
+circos -conf circos.conf
+
+
+
+
+##18 .共线性
+##软件Mcscan+jcvi
+##1.绘制两个物种的共线性
+##准备染色体级别的pep和cds序列
+cd /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/23-Collinearity
+##@@@由于两个人基因组都是evm的结果，所以名字都一样类似evm.model.Chr1.1，因此我把RJ的结果都在前面加上RJ的前缀进行区分,gff则在提取成RJ.gff之后进行修改即可。
+sed -i 's/>/>RJ./g' RJ.EVM.Chr.cds.fa
+sed -i 's/>/>RJ./g' RJ.EVM.Chr.pep.fa
+
+##分别对蛋白建库
+diamond makedb --in RJ.EVM.Chr.pep.fa  --db RJ.EVM.Chr.pep.fa
+diamond makedb --in dh.chr.pep.fa  --db dh.chr.pep.fa
+
+##两物种互相比对
+diamond blastp --query RJ.EVM.Chr.pep.fa --db dh.chr.pep.fa --out tmp_RJ_dh.blast --outfmt 6 --max-target-seqs 5 --evalue 1e-5
+diamond blastp --query dh.chr.pep.fa --db RJ.EVM.Chr.pep.fa --out tmp_dh_RJ.blast --outfmt 6 --max-target-seqs 5 --evalue 1e-5
+cat tmp_*.blast >RJ-dh.blast
+
+##过滤gff3文件
+awk '$3=="mRNA"'  RJ.EVM.Chr.gff|awk -F ";" '{print $1}'|awk '{print $1"\t"$9"\t"$4"\t"$5}'|sed 's/ID=//g' >RJ.gff
+##注意这里要与前面的保持一致，所以要把基因名字前面加上(RJ.)的前缀
+sed -i 's/evm/RJ.evm/g' RJ.gff
+awk '$3=="mRNA"'  dh.chr.gff|awk -F ";" '{print $1}'|awk '{print $1"\t"$9"\t"$4"\t"$5}'|sed 's/ID=//g' >dh.gff
+cat RJ.gff dh.gff >RJ-dh.gff
+
+##运行Mcscan，注意blast和gff的前缀要保持一致
+/home/lx_sky6/software/MCScanX-master/MCScanX RJ-dh
+##输出共线性区块文件RJ-dh.collinearity
+
+##修改RJ-dh.collinearit成为jcvi anchors格式(共线性基因对文件)
+cat RJ-dh.collinearity|awk -F "\t" '{if ($1~/^## Alig/){print "##"} else if ($1 !~/#/) {print $2"\t"$3}}'|awk '{if ($1~/#/) {print $0} else if ($1~/^e/) {print $2"\t"$1"\t1000"} else {print $0"\t1000"}}' >RJ.dh.anchors
+##第一列为RJ第二列为dh，类似RJ.evm.model.Chr1.6163  evm.model.Chr1.2971     1000这样，1000为虚拟打分
+
+##修改dh.gff和RJ.gff为对应的基因位置信息文件（bed4格式）
+##gff:Chr1	RJ.evm.model.Chr1.1	4676	5757 ##chr id start end
+##bed: Chr1		4676	5757	RJ.evm.model.Chr1.1 ##chr start end id 
+
+awk '{print $1"\t"$3"\t"$4"\t"$2}' dh.gff >dh.bed
+awk '{print $1"\t"$3"\t"$4"\t"$2}' RJ.gff >RJ.bed
+
+##利用jcvi准备绘图文件
+##source /home/lx_sky6/software/miniconda3/bin/activate
+##conda activate jcvi
+python -m jcvi.compara.synteny screen --minspan=10 --simple RJ.dh.anchors RJ.dh.anchors.new
+
+##生成染色体文件
+cut -f 1 dh.bed|sort -u |awk '{printf $0","}'|sed 's/,$/\n/' >dh.ids
+cut -f 1 RJ.bed|sort -u |awk '{printf $0","}'|sed 's/,$/\n/' >RJ.ids
+##注意print打印完当前行会自动加一个\n，printf则不会
+cat RJ.ids dh.ids >seqids
+##@@@@
+Chr1,Chr2,Chr3,Chr4,Chr5,Chr6,Chr7,Chr8,Chr9
+Chr1,Chr2,Chr3,Chr4,Chr5,Chr6,Chr7,Chr8,Chr9,Chr10
+###@@@@
+##手写配置文件，格式如下
+#y, xstart, xend, rotation, color, label, va,  bed
+ .6,     .1,    .8,       0,      , RJ, top, RJ.bed
+ .4,     .1,    .8,       0,      , dh, bottom, dh.bed
+#edges
+e, 0, 1, RJ.dh.anchors.simple
+
+##绘图
+python -m jcvi.graphics.karyotype seqids layout
+##生成karyotype.pdf文件
+
+
+
+## 2.绘制三个物种的（+葡萄）
+
+##建库
+diamond makedb --in Vv.chr.pep.fa  --db Vv.chr.pep.fa
+
+diamond blastp --query dh.chr.pep.fa --db Vv.chr.pep.fa --out tmp_dh_Vv.blast --outfmt 6 --max-target-seqs 5 --evalue 1e-5
+
+diamond blastp --query Vv.chr.pep.fa  --db dh.chr.pep.fa --out tmp_Vv_dh.blast --outfmt 6 --max-target-seqs 5 --evalue 1e-5
+cat tmp_Vv_dh.blast   tmp_dh_Vv.blast >Vv-dh.blast
+
+cat  Vv.gff dh.gff >Vv-dh.gff
+/home/lx_sky6/software/MCScanX-master/MCScanX Vv-dh
+
+cat Vv-dh.collinearity|awk -F "\t" '{if ($1~/^## Alig/){print "##"} else if ($1 !~/#/) {print $2"\t"$3}}'|awk '{if ($1~/#/) {print $0} else if ($1~/^e/) {print $2"\t"$1"\t1000"} else {print $0"\t1000"}}' >Vv.dh.anchors
+
+awk '{print $1"\t"$3"\t"$4"\t"$2}' Vv.gff >Vv.bed
+
+python -m jcvi.compara.synteny screen --minspan=10 --simple Vv.dh.anchors Vv.dh.anchors.new
+
+##修改seqids(RJ-VV-dh的顺序)
+##@@@@
+Chr1,Chr2,Chr3,Chr4,Chr5,Chr6,Chr7,Chr8,Chr9
+chr1,chr2,chr3,chr4,chr5,chr6,chr7,chr8,chr9,chr10,chr11,chr12,chr13,chr14,chr15,chr16,chr17,chr18,chr19
+Chr1,Chr2,Chr3,Chr4,Chr5,Chr6,Chr7,Chr8,Chr9,,Chr10
+###@@@@
+
+
+##手写配置文件layout，格式如下
+#y, xstart, xend, rotation, color, label, va,  bed
+ .7,     .1,    .8,       15,      , RJ, top, RJ.bed
+ .5,     .1,    .8,       0,       , Vv, top, Vv.bed
+ .3,     .1,    .8,      -15,      , dh, bottom, dh.bed
+#edges
+e, 0, 1, RJ.Vv.anchors.simple
+e, 1, 2, Vv.dh.anchors.simple
+
+##绘图
+python -m jcvi.graphics.karyotype seqids layout
+##生成karyotype.pdf文件
+
+
+##3. 查看物种间基因的比例关系
+
+python -m jcvi.compara.synteny depth --histogram RJ.Vv.anchors
+cat RJ-Vv.collinearity|awk -F "\t" '{if ($1~/^## Alig/){print "##"} else if ($1 !~/#/) {print $2"\t"$3}}'|awk '{if ($1~/#/) {print $0} else if ($1~/^R/) {print $2"\t"$1"\t1000"} else {print $0"\t1000"}}' >Vv.RJ.anchors
+python -m jcvi.compara.synteny depth --histogram Vv.RJ.anchors
+
+
+python -m jcvi.compara.synteny depth --histogram dh.RJ.anchors
+python -m jcvi.compara.synteny depth --histogram RJ.dh.anchors
+
+cat Vv-dh.collinearity|awk -F "\t" '{if ($1~/^## Alig/){print "##"} else if ($1 !~/#/) {print $2"\t"$3}}'|awk '{if ($1~/#/) {print $0} else if ($1~/^V/) {print $2"\t"$1"\t1000"} else {print $0"\t1000"}}' >dh.Vv.anchors
+python -m jcvi.compara.synteny depth --histogram  dh.Vv.anchors
+python -m jcvi.compara.synteny depth --histogram  Vv.dh.anchors
+
+
+
+##19 .WGD(r=Ks/(2 × (divergence time)))计算公式
+export PATH=/home/lx_sky6/software/miniconda3/envs/wgdi2/bin/:$PATH
+wgdi -conf ? >conf.ini
+用脚本得到length文件，删除生成的RJ.gff
+python /home/lx_sky6/software/miniconda3/envs/jcvi/generate_conf.py -p RJ ../../8-repeats/genome.Rhodiola_juparensis.fa EVM.RJ.chromosome.gff
+python /home/lx_sky6/yxl/zangyaohongjingtian/analysis/wgd/test/01.getgff.py EVM.RJ.chromosome.gff old.gff
+python /home/lx_sky6/yxl/zangyaohongjingtian/analysis/wgd/test/02.gff_lens.py old.gff RJ RJ.gff
+##改名字
+python /home/lx_sky6/yxl/zangyaohongjingtian/analysis/wgd/wgdi/script/03.seq_newname.py  RJ.gff Rjup_chromosome_cds.fasta Rjup_chromosome_rename_cds.fasta
+
+
+gffread EVM.RJ.chromosome.gff  -g ../../8-repeats/genome.juparensis.fa -y Rjup_chromosome_protein.fasta -x Rjup_chromosome_cds.fasta
+##提取只包含chr的cds和protein
+记得把RJ.gff与Rjup_chromosome_cds.fasta和Rjup_chromosome_protein.fasta 的id名字改成一致。
+sed -i 's/evm.TU/evm.model/g' RJ.gff
+python /home/lx_sky6/yxl/zangyaohongjingtian/analysis/wgd/wgdi/script/03.seq_newname.py RJ.gff Rjup_chromosome_cds.fasta Rjup_chromosome_rename_cds.fasta
+python /home/lx_sky6/yxl/zangyaohongjingtian/analysis/wgd/wgdi/script/03.seq_newname.py RJ.gff Rjup_chromosome_protein.fasta Rjup_chromosome_rename_protein.fasta
+
+#用diamond比对
+diamond makedb --in Rjup_chromosome_rename_protein.fasta --db RJ
+diamond blastp --db RJ -q Rjup_chromosome_rename_protein.fasta --outfmt 6 --out RJ.blastp.txt --threads 40
+
+
+##配置conf文件
+##点图
+wgdi -d RJ.conf
+##生成RJ.wgdi.pdf
+
+##共线性
+wgdi -icl RJ.conf
+##生成RJ.collinear.txt
+
+#计算ks值
+wgdi -ks RJ.conf
+##生成RJ.diamond.ks
+
+#将共线性结果汇总到excel表中
+wgdi -bi RJ.conf
+
+
+#去除对角线上的片段
+wgdi -c RJ.conf
+
+#绘图
+wgdi -bk RJ.conf
+
+#绘ks峰
+wgdi -kp RJ.conf
+
+
+
+#绘图(把上一步生成文件ks_median.distri.csv给bk再跑一次)
+wgdi -bk RJ.conf
+
+##拟合（2个峰）@@输入文件为上一步生成的-bk的结果：RJ.block.new.csv
+wgdi -kp \? > peak1.conf
+wgdi -kp \? > peak2.conf
+
+wgdi -kp peak1.conf
+wgdi -kp peak2.conf
+
+接着，我们将用blockks步骤输出的ath.ks_peak1.distri.csv和tah.ks_peak2.distri.csv 作为peakfit模块的输入，用于拟合。
+wgdi -pf \? >> peak1.conf
+wgdi -pf \? >> peak2.conf
+
+
+wgdi -pf peak1.conf
+wgdi -pf peak2.conf
+##@@@@
+##peak1拟合
+R-square: 0.9719711473656675
+The gaussian fitting curve parameters are :
+5.330626463223075  |  0.5728706564419397  |  0.08973340792214798
+##peak2拟合
+R-square: 0.7090441530685588
+The gaussian fitting curve parameters are :
+1.7828789246129175  |  1.9097350609993606  |  0.2988051699137525
+###@@@把数据存入新建一个 all_ks.csv文件, 该文件的第一行为标题行，第二行以后为数据行。一共有4+3n列，其中第一列是样本信息，第2-3列对应线条的属性，后面都是拟合参数，用wgdi拟合过其他物种的peak，也得到了一些拟合参数，那么添加到这个文件中。
+#####————————————————————如下格式（可到excel种查看）
+,color,linewidth,linestyle,,,,,,
+R.juparensis,Orange,2,-,5.330626463,0.572870656,0.089733408,1.782878925,1.909735061,0.29880517
+R.crenulata,red,2,-,6.348648218,0.570954869,0.083551771,1.587567369,1.82302068,0.338777014
+R.sacra,green,2,-,5.32052093,0.589256508,0.098267186,1.404132951,1.821246095,0.36959668
+R.wallichiana,blueviolet,2,-,5.247847919,0.589472063,0.096411643,1.512384,1.829303076,0.347129924
+K.fedtschenkoi,coral,2,-,4.785793123,0.414397726,0.110059948,1.125857445,1.702322885,0.471985944
+R.crenulata-R.sacra,olive,2,-,5.648999092,0.579745314,0.098096955,,,
+R.crenulata-R.wallichiana,pink,2,-,6.454701675,0.578418335,0.090105531,,,
+R.sacra-R.wallichiana,purple,2,-,4.470687347,0.56729043,0.117318285,,,
+R.crenulata-K.fedtschenkoi,grey,2,-,3.449710959,0.589408487,0.140683058,,,
+R.sacra-K.fedtschenkoi,brown,2,-,3.63572353,0.595774049,0.137003917,,,
+R.wallichiana-K.fedtschenkoi,cyan,2,-,3.593947323,0.601934676,0.139399142,,,		
+#####————————————————————
+wgdi -kf >> RJ.conf
+###@@@kf
+[ksfigure]
+ksfit = all_ks.fit.txt
+labelfontsize = 15
+legendfontsize = 15
+xlabel = none
+ylabel = none
+title = none
+area = 0,4
+figsize = 10,6.18
+savefig =  all_ks.fit.pdf
+###
+
+wgdi -kf RJ.conf
+##生成all_ks.fit.pdf
+
+
+
+
+
+## 20. DupGen_finder
+export PATH=/home/lx_sky6/software/miniconda3/bin:$PATH
+conda activate wgdi
+##准备四个个文件
+##1.目标物种gff，2.目标物种自身blast文件，3.目标物种和参考物种的gff(cat 合并)，4.目标物种和参考的blast文件
+
+cd /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/20-DupGen_finder
+
+cp ../10-EVM/4-evm-summary/EVM.all.gff ./EVM.RJ.gff
+cp ../10-EVM/4-evm-summary/Rjup_cds.fasta ./RJ.cds.fa
+cp ../10-EVM/4-evm-summary/Rjup_protein.fasta ./RJ.pep.fa
+
+python /home/lx_sky6/yxl/zangyaohongjingtian/analysis/wgd/test/01.getgff.py EVM.RJ.gff old.gff
+python /home/lx_sky6/yxl/zangyaohongjingtian/analysis/wgd/test/02.gff_lens.py old.gff RJ RJ.gff
+
+sed -i 's/evm.TU/evm.model/g' RJ.gff
+
+
+#给cds或者蛋白重命名
+python /home/lx_sky6/yxl/zangyaohongjingtian/analysis/wgd/wgdi/script/03.seq_newname.py RJ.gff RJ.cds.fa RJ.rename.cds.fa
+python /home/lx_sky6/yxl/zangyaohongjingtian/analysis/wgd/wgdi/script/03.seq_newname.py RJ.gff RJ.pep.fa RJ.rename.protein.fa
+
+awk '{print $1, $2, $3, $4}' OFS="\t" RJ.gff >RJ2.gff ##其实是bed4格式
+
+##自身比对，推荐diamond
+diamond makedb --in RJ.rename.protein.fa --db RJ.rename.protein.fa
+nohup diamond blastp --db RJ.rename.protein.fa -q RJ.rename.protein.fa --outfmt 6 --out RJ.blast --threads 40 &
+
+###同样的方法获得参考物种的kfe2.gff；./kfe.rename.cds.fa；./kfe.rename.protein.fa
+cat RJ2.gff kfe2.gff >RJ_kfe.gff ##(别用横杆-)
+
+
+##目标物种和参考物种比对
+diamond makedb --in kfe.rename.protein.fa --db kfe.rename.protein.fa
+nohup diamond blastp --db kfe.rename.protein.fa -q RJ.rename.protein.fa --outfmt 6 --out RJ_kfe.blast --threads 40 &
+
+##松弛模式
+nohup DupGen_finder.pl -i /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/20-DupGen_finder -t RJ-kfe -c kfe -o /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/20-DupGen_finder/RJ_kfe &
+
+##严格模式
+DupGen_finder-unique.pl -i /home/lx_sky6/yxl/zangyaohongjingtian/analysis/wgd/dupgen3/dh_kfe -t dh -c kfe -o /home/lx_sky6/yxl/zangyaohongjingtian/analysis/wgd/dupgen3/RJ_kfe
+##RJ_kfe 为创建得输出文件夹名字
+
+#更改dh.dispersed.genes-unique的基因名字使其与扩张基因的名字保持一致
+cd ~/yt/20230106_baimaike/0105_YC_hifi/20-DupGen_finder/results2/Dup2Expansion
+###属于wgd类型的扩张基因(897)WGD
+cat ../Rcoc.wgd.genes-unique|cut -f1 >wgd_uniq.id
+grep -f wgd_uniq.id ../../RJ_kfe_0227/RJ.gff|cut -d '   ' -f7 >wgd_gene.id
+grep -wf wgd_gene.id ../../../15-enrichment/expansion/all_expansion.id >RJ_expansion_wgd.txt
+
+###属于transposed类型的扩张基因(2899)TRD
+cat ../Rcoc.transposed.genes-unique |cut -f1 >transposed_uniq.id
+grep -f transposed_uniq.id ../../RJ_kfe_0227/RJ.gff|cut -d '    ' -f7 >transposed_gene.id
+grep -wf transposed_gene.id  ../../../15-enrichment/expansion/all_expansion.id >RJ_expansion_transposed.txt
+
+###属于tandem类型的扩张基因(506)TD
+cat ../RJ.tandem.genes-unique |cut -f1 >tendem_uniq.id
+grep -f tendem_uniq.id ../../RJ_kfe_0227/RJ.gff|cut -d '        ' -f7 >tendem_gene.id
+grep -wf tendem_gene.id  ../../../15-enrichment/expansion/all_expansion.id >RJ_expansion_tendem.txt
+
+###属于proximal类型的扩张基因(776)PD
+cat ../RJ.proximal.genes-unique |cut -f1 >proximal_uniq.id
+grep -f proximal_uniq.id ../../RJ_kfe_0227/RJ.gff|cut -d '        ' -f7 >proximal_gene.id
+grep -wf proximal_gene.id  ../../../15-enrichment/expansion/all_expansion.id >RJ_expansion_proximal.txt
+
+###属于dispersed类型的扩张基因(1284)DSD
+cat ../RJ.dispersed.genes-unique |cut -f1 >dispersed_uniq.id
+grep -f dispersed_uniq.id ../../RJ_kfe_0227/RJ.gff|cut -d '        ' -f7 >dispersed_gene.id
+grep -wf dispersed_gene.id  ../../../15-enrichment/expansion/all_expansion.id >RJ_expansion_dispersed.txt
+
+###属于单拷贝扩张的基因
+for id in $(cat single-copy.list); do grep 'Rhodiola_juparensis' ../Single_Copy_Orthologue_Sequences/$id".fa" >>signle-copy.id ;done
+sed -i 's/>Rhodiola_juparensis-Rhodiola_juparensis-//g' signle-copy.id
+
+
+
+
+
+#kaks分析
+
+cd /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/20-DupGen_finder/kaks
+cp ../RJ_kfe_0227/RJ.rename.cds.fa ./RJ.rename.cds.fa
+cp ../RJ_kfe_0227/RJ.rename.protein.fa ./RJ.rename.protein.fa
+
+cat ../results2/RJ.wgd.pairs-unique|cut -f1,3 |sed '1d' >RJ.wgd.homolog
+cat ../results2/RJ.tandem.pairs-unique|cut -f1,3 |sed '1d' >RJ.tandem.homolog
+cat ../results2/RJ.transposed.pairs-unique|cut -f1,3 |sed '1d' >RJ.transposed.homolog
+cat ../results2/RJ.proximal.pairs-unique|cut -f1,3 |sed '1d' >RJ.proximal.homolog
+cat ../results2/RJ.dispersed.pairs-unique|cut -f1,3 |sed '1d' >RJ.dispersed.homolog
+
+##删除名字空格后面部分
+sed -i 's/ evm.*//g' RJ.rename.protein.fa
+sed -i 's/ evm.*//g' RJ.rename.cds.fa
+###cds和protein的格式 ：RJ.gffChr1g00001 evm.model.Chr1.2格式
+###*.homolog的格式：RJ.gffChr1g03541	RJ.gffChr1g03695
+##以上两者保持一致
+
+
+
+echo '40' > proc
+
+##@@@@@@@@@@
+#!/usr/bin/bash
+export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/orthofinder/bin:$PATH
+cd /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/20-DupGen_finder/kaks
+##WGD
+ParaAT.pl -h RJ.wgd.homolog -a RJ.rename.protein.fa -n RJ.rename.cds.fa -p proc -o align_out1 -m mafft -f axt
+##tandem
+ParaAT.pl -h RJ.tandem.homolog -a RJ.rename.protein.fa -n RJ.rename.cds.fa -p proc -o align_out2 -m mafft -f axt
+##transposed
+ParaAT.pl -h RJ.transposed.homolog -a RJ.rename.protein.fa -n RJ.rename.cds.fa -p proc -o align_out3 -m mafft -f axt
+##proximal
+ParaAT.pl -h RJ.proximal.homolog -a RJ.rename.protein.fa -n RJ.rename.cds.fa -p proc -o align_out4 -m mafft -f axt
+##dispersed
+ParaAT.pl -h RJ.dispersed.homolog -a RJ.rename.protein.fa -n RJ.rename.cds.fa -p proc -o align_out5 -m mafft -f axt
+##@@@@@@@@@@
+
+cat align_out1/*.axt > RJ.wgd_merge_align.axt
+##for file in align_out1/*.axt; do cat "$file" >>GJ.wgd_merge_align.axt;done ##数据太多时
+KaKs_Calculator -i ./RJ.wgd_merge_align.axt -o RJ.wgd_merge_align.kaks -m YN
+cat RJ.wgd_merge_align.kaks|cut -f 1,3,4,5|grep -v 'Sequence'|sort|uniq  >RJ.wgd.kaks.txt
+cat RJ.wgd.kaks.txt| tr "\t" "," |sed '1i Sequence,Ka,Ks,Ka/Ks'  >RJ.wgd.KaKs.csv
+#添加新的列，Item用于后续合并后可视化分组
+cat Rcoc.wgd.KaKs.csv|awk -F , '{print $0",""'"wgd"'"}' | sed '1d' >Rcoc.wgd.KaKs.Item.csv
+
+cat align_out2/*.axt > Rcoc.tandem_merge_align.axt
+KaKs_Calculator -i ./Rcoc.tandem_merge_align.axt -o Rcoc.tandem_merge_align.kaks -m YN
+cat Rcoc.tandem_merge_align.kaks|cut -f 1,3,4,5|grep -v 'Sequence'|sort|uniq  >Rcoc.tandem.kaks.txt
+cat Rcoc.tandem.kaks.txt| tr "\t" "," |sed '1i Sequence,Ka,Ks,Ka/Ks'  >Rcoc.tandem.KaKs.csv
+cat Rcoc.tandem.KaKs.csv|awk -F , '{print $0",""'"tandem"'"}' | sed '1d' >Rcoc.tandem.KaKs.Item.csv
+
+
+cat align_out3/*.axt > Rcoc.transposed_merge_align.axt
+KaKs_Calculator -i ./Rcoc.transposed_merge_align.axt -o Rcoc.transposed_merge_align.kaks -m YN
+cat Rcoc.transposed_merge_align.kaks|cut -f 1,3,4,5|grep -v 'Sequence'|sort|uniq  >Rcoc.transposed.kaks.txt
+cat Rcoc.transposed.kaks.txt| tr "\t" "," |sed '1i Sequence,Ka,Ks,Ka/Ks'  >Rcoc.transposed.KaKs.csv
+cat Rcoc.transposed.KaKs.csv|awk -F , '{print $0",""'"transposed"'"}' | sed '1d' >Rcoc.transposed.KaKs.Item.csv
+
+
+cat align_out4/*.axt > Rcoc.proximal_merge_align.axt
+KaKs_Calculator -i ./Rcoc.proximal_merge_align.axt -o Rcoc.proximal_merge_align.kaks -m YN
+cat Rcoc.proximal_merge_align.kaks|cut -f 1,3,4,5|grep -v 'Sequence'|sort|uniq  >Rcoc.proximal.kaks.txt
+cat Rcoc.proximal.kaks.txt| tr "\t" "," |sed '1i Sequence,Ka,Ks,Ka/Ks'  >Rcoc.proximal.KaKs.csv
+cat Rcoc.proximal.KaKs.csv|awk -F , '{print $0",""'"proximal"'"}' | sed '1d' >Rcoc.proximal.KaKs.Item.csv
+
+
+cat align_out5/*.axt > Rcoc.dispersed_merge_align.axt
+KaKs_Calculator -i ./Rcoc.dispersed_merge_align.axt -o Rcoc.dispersed_merge_align.kaks -m YN
+cat Rcoc.dispersed_merge_align.kaks|cut -f 1,3,4,5|grep -v 'Sequence'|sort|uniq  >Rcoc.dispersed.kaks.txt
+cat Rcoc.dispersed.kaks.txt| tr "\t" "," |sed '1i Sequence,Ka,Ks,Ka/Ks'  >Rcoc.dispersed.KaKs.csv
+cat Rcoc.dispersed.KaKs.csv|awk -F , '{print $0",""'"dispersed"'"}' | sed '1d' >Rcoc.dispersed.KaKs.Item.csv
+
+#合并所有的KaKs输出到一个csv文件
+cat  Rcoc.wgd.KaKs.Item.csv Rcoc.tandem.KaKs.Item.csv  Rcoc.transposed.KaKs.Item.csv Rcoc.proximal.KaKs.Item.csv Rcoc.dispersed.KaKs.Item.csv |sed '1i Sequence,Ka,Ks,Ka.Ks,Item' >gene_dup_KaKs.csv
+
+
+##计算4DTv（脚本地址：https://github.com/JinfengChen/Scripts/blob/master/FFgenome/03.evolution/distance_kaks_4dtv/bin/calculate_4DTV_correction.pl）
+# 将多行axt文件转换成单行
+cd align_out1
+for i in `ls *.axt`;do axt2one-line.py $i ${i}.one-line;done
+ls *.axt.one-line|while read id;do calculate_4DTV_correction.pl $id >${id%%one-line}4dtv;done
+for i in `ls *.4dtv`;do awk 'NR>1{print $1"\t"$3}' $i >>RJ.wgd.4DTv.txt;done
+sort RJ.wgd.4DTv.txt|uniq > ../RJ.wgd.4DTv.txt
+cat ../RJ.wgd.4DTv.txt| tr "\t" "," |sed '1i Gene,4DTv' > ../RJ.wgd.4DTv.csv
+
+cd ../align_out2
+for i in `ls *.axt`;do axt2one-line.py $i ${i}.one-line;done
+ls *.axt.one-line|while read id;do calculate_4DTV_correction.pl $id >${id%%one-line}4dtv;done
+for i in `ls *.4dtv`;do awk 'NR>1{print $1"\t"$3}' $i >>RJ.tandem.4DTv.txt;done
+sort RJ.tandem.4DTv.txt|uniq > ../RJ.tandem.4DTv.txt
+cat ../RJ.tandem.4DTv.txt| tr "\t" "," |sed '1i Gene,4DTv' > ../RJ.tandem.4DTv.csv
+
+cd ../align_out3
+for i in `ls *.axt`;do axt2one-line.py $i ${i}.one-line;done
+ls *.axt.one-line|while read id;do calculate_4DTV_correction.pl $id >${id%%one-line}4dtv;done
+for i in `ls *.4dtv`;do awk 'NR>1{print $1"\t"$3}' $i >>RJ.transposed.4DTv.txt;done
+sort RJ.transposed.4DTv.txt|uniq > ../RJ.transposed.4DTv.txt
+cat ../RJ.transposed.4DTv.txt| tr "\t" "," |sed '1i Gene,4DTv' > ../RJ.transposed.4DTv.csv
+
+cd ../align_out4
+for i in `ls *.axt`;do axt2one-line.py $i ${i}.one-line;done
+ls *.axt.one-line|while read id;do calculate_4DTV_correction.pl $id >${id%%one-line}4dtv;done
+for i in `ls *.4dtv`;do awk 'NR>1{print $1"\t"$3}' $i >>RJ.proximal.4DTv.txt;done
+sort RJ.proximal.4DTv.txt|uniq > ../RJ.proximal.4DTv.txt
+cat ../RJ.proximal.4DTv.txt| tr "\t" "," |sed '1i Gene,4DTv' > ../RJ.proximal.4DTv.csv
+
+
+cd ../align_out5
+for i in `ls *.axt`;do axt2one-line.py $i ${i}.one-line;done
+ls *.axt.one-line|while read id;do calculate_4DTV_correction.pl $id >${id%%one-line}4dtv;done
+for i in `ls *.4dtv`;do awk 'NR>1{print $1"\t"$3}' $i >>RJ.dispersed.4DTv.txt;done
+sort RJ.dispersed.4DTv.txt|uniq > ../RJ.dispersed.4DTv.txt
+cat ../RJ.dispersed.4DTv.txt| tr "\t" "," |sed '1i Gene,4DTv' > ../RJ.dispersed.4DTv.csv
+
+
+cd ..
+cat RJ.wgd.4DTv.csv|awk -F , '{print $0",""'"wgd"'"}' | sed '1d' >RJ.wgd.4DTv.Item.csv
+cat RJ.tandem.4DTv.csv|awk -F , '{print $0",""'"tandem"'"}' | sed '1d' >RJ.tandem.4DTv.Item.csv
+cat RJ.transposed.4DTv.csv|awk -F , '{print $0",""'"transposed"'"}' | sed '1d' >RJ.transposed.4DTv.Item.csv
+cat RJ.proximal.4DTv.csv|awk -F , '{print $0",""'"proximal"'"}' | sed '1d' >RJ.proximal.4DTv.Item.csv
+cat RJ.dispersed.4DTv.csv|awk -F , '{print $0",""'"dispersed"'"}' | sed '1d' >RJ.dispersed.4DTv.Item.csv
+
+cat  RJ.wgd.4DTv.Item.csv RJ.tandem.4DTv.Item.csv RJ.transposed.4DTv.Item.csv RJ.proximal.4DTv.Item.csv  RJ.dispersed.4DTv.Item.csv  |sed '1i Gene,4DTv,Item' >gene_dup_4DTv.csv
+
+
+##可视化Ka/Ks的分布,
+##直接在上述结果目录运行Rscript kaks.R 即可得到ka/ks的分布，输出4个pdf,3个是单独的，1个是组图。
+##@@@
+#setwd("e:/****/GeneDuplication")
+library("ggplot2")
+data_kaks <- read.csv("gene_dup_KaKs.csv")
+#删除包含NA的行
+data_kaks <- na.omit(data_kaks)
+p0 <- ggplot(data=data_kaks, aes(x=Item, y=Ka.Ks, fill=Item)) +
+  geom_violin(alpha=0.8,width=1)+ guides(fill=F)+xlab(' ')+ylab('Ka/Ks')+
+  geom_boxplot(alpha=0.5,width = 0.3)+
+  coord_flip()+ #颠倒xy轴
+  ylim(0,2) #设置y轴最大值
+p0
+ggsave('distribute_of_KaKs.pdf',dpi=300)
+
+p1 <- ggplot(data=data_kaks, aes(x=Ka,group=Item)) + 
+  geom_density(alpha=0.4,aes(color = Item))+ xlab('Ka value')+ylab('Density')+
+ labs(title = "Distribution of Ka distances", size = 1.5)+guides()
+p1
+ggsave('Distribute_of_Ka.pdf',dpi=300)
+
+p2 <- ggplot(data=data_kaks, aes(x=Ks,group=Item)) + 
+  geom_density(alpha=0.4,aes(color = Item))+xlab('Ks value')+ylab('Density')+
+  labs(title = "Distribution of Ks distances", size = 1.5)
+p2
+ggsave('Distribute_of_Ks.pdf',dpi=300)
+
+#可视化4DTv
+data_4DTv <- read.csv("gene_dup_4DTv.csv")
+#删除包含NA的行
+data_4DTv <- na.omit(data_4DTv)
+p3 <- ggplot(data=data_4DTv, aes(x=X4DTv,group=Item)) + 
+  geom_density(alpha=0.4,aes(color = Item))+xlab('4DTv value')+ylab('Density')
+  #labs(title = "Distribution of 4DTv distances", size = 1.5)
+p3
+ggsave("Distribution_of_4DTv.pdf",dpi=300)
+#拼图，直接出组合图
+p4.1 <- cowplot::plot_grid(p1, p2, ncol=2, labels=c("a", "b"))  #ggplot2的函数，nrow指定2行，如果是ncol则是2列。
+p4.2<-cowplot::plot_grid(p0,p3,ncol = 2,labels = c("c","d"))
+p4<-cowplot::plot_grid(p4.1,p4.2,nrow = 2)
+p4
+ggsave("Distribution_of_Ka_Ks_Kaks_4DTv.pdf",dpi = 300)
+##@@@@@@@@@@
+
+ 
+
+##20 TE-analysis
+
+
+
+
+
+
+
+
+## 21. genefamily
+#### download reference protein sequences from NCBI or https://www.arabidopsis.org/browse/genefamily/index.jsp, such TPS famiy
+cd /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/21-genefamily/1-TPS
+ln -s /home/lx_sky6/yt/1128_TPS_gene_species.tree/genes.tree/proteins-raw/TAIR-31TPS.fas ./TAIR-31TPS.fas
+ln -s /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/8-repeats/genome.Rhodiola_juparensis.fa ./genome.Rhodiola_juparensis.fa
+ln -s ../../10-EVM/4-evm-summary/Rjup_protein.fasta ./Rjup_protein.fasta
+#create query and target DB
+mmseqs createdb genome.Rhodiola_juparensis.fa  genomeDB
+mmseqs createdb  Rjup_protein.fasta proteinsDB
+mmseqs createindex genomeDB tmp
+
+mkdir TPS && cd TPS
+mmseqs createdb ../TAIR-31TPS.fas queryDB
+cd TPS/AA
+mmseqs search ../queryDB ../../proteinsDB result_AADB tmp -s 7.5 --alignment-mode 3 --num-iterations 4 -e 0.001
+mmseqs convertalis ../queryDB ../../proteinsDB result_AADB blastp.out --format-mode 2 
+cat blastp.out | awk '{print $2}' | sort | uniq > blastp.AA.list
+cat ../../Rjup_protein.fasta | seqkit grep -f blastp.AA.list | seqkit seq -w 0 > blastp.AA.fa
+cd-hit -i blastp.AA.fa -o blastp.AA.cdhit95.fa -c 0.95 -n 5 -M 12000 -d 0 -T 8  #0.99 for CSP and very conserved genes
+#check TPSs by HMMER3 search (cutoff E-value = 0.001) using the Pfam database to confirm conserved domains (online or local interproscan)
+HMMER-Pfam results were further checked by blastp in the nonredundant GenBank protein database.
+#cat hmmer-pfam.results | grep "TPS_" | awk '{print $1}' | sed "s/>//g" | sort | uniq > hmmer-pfam.list
+#cat blastp.AA.fa | seqkit grep -f hmmer-pfam.list | seqkit seq -u -w 0 > hmmer-pfam.fa
+#cd-hit -i hmmer-pfam.fa -o hmmer-pfam.cdhit99.fa -c 0.99 -n 5 -M 12000 -T 16
+#check sequences too short or too long, 40 remaining
+
+
+#tblatn-like search against genomeDB using mmseq2
+cd TPS/genome
+mmseqs search ../queryDB ../../genomeDB result_genomeDB tmp -s 7.5 --alignment-mode 3 --num-iterations 4 -e 10
+
+mmseqs convertalis ../queryDB ../../genomeDB result_genomeDB tblastn.out --format-output 'query,target,qstart,qend,qlen,tstart,tend,tlen,evalue,alnlen,pident,qaln,taln'
+
+#sort by target, qstart and length using excel or csvtk
+cat tblastn.out | csvtk sort -H -t -k2 -k6:n -k9:n | nl -b a -n rz | sed "s/^/>/g" > tblastn.temp1
+#reduce the multi-hits to the same gene region
+cat tblastn.temp1 | awk '{print $1,$14}' | sed "s/-//g" | sed "s/ /\n/g" > tblastn.temp2.fa
+cd-hit -i tblastn.temp2.fa -o tblastn.temp2.cdhit99.fa -c 0.99 -n 5 -M 12000 -T 8
+cat tblastn.temp2.cdhit99.fa | grep ">" | sed "s/>//g" | sort > tblastn.temp3.list
+for list in $(cat tblastn.temp3.list); do cat tblastn.temp1 | grep ">$list" >> tblastn.temp4;done 
+#delete invalid matches
+#filter the identical regions matching TPSs prodicted from annotated proteins 
+mmseqs easy-search tblastn.temp2.cdhit99.fa ../AA/blastp.AA.fa  tblastn.blastp.out tmp -s 7.5 --alignment-mode 3 -e 0.001 --format-output 'query,target,qstart,qend,qlen,tstart,tend,tlen,evalue,alnlen,pident,qaln,taln' --min-seq-id 0.9 ##调整--min-seq-id
+cat tblastn.blastp.out | awk '{print $1}' | sort | uniq > matched.list 
+###没有则不继续一下操作
+for list in $(cat matched.list); do sed -i "s/>"$list"/>"$list"***/g" tblastn.temp4; done
+
+cd ..
+cat AA/blastp.AA.cdhit95.fa  >./RJ_TPSs.fa
+cat RJ_TPSs.fa ../TAIR-31TPS.fas >TPSs.fa
+##42个
+#check their positions on chromosomes
+
+cd tree
+linsi --thread 8 ../TPSs.fa > TPSs.mafft.fas
+trimal -in TPSs.mafft.fas -out TPS.trim.fas -automated1
+nohup iqtree -s TPS.trim.fas  -mset LG -bb 1000 -nt 30 &
+
+
+
+###基于hmm进行基于基因价值分析
+cd 2-TPS
+hmmsearch --cut_tc --domtblout PF01397.out  PF01397.hmm ../1-TPS/Rjup_protein.fasta
+hmmsearch --cut_tc --domtblout PF03936.out  PF03936.hmm ../1-TPS/Rjup_protein.fasta
+grep -v "#" PF01397.out|awk '($7 + 0) < 1E-10'|cut -f1 -d  " "|sort -u  >PF01397.id ##20
+grep -v "#" PF03936.out|awk '($7 + 0) < 1E-10'|cut -f1 -d  " "|sort -u  >PF03936.id ##17
+comm -12 PF01397.id PF03936.id >TPS.id
+cat ../1-TPS/Rjup_protein.fasta |seqkit grep -f TPS.id >TPS.fa
+cat ../1-TPS/TAIR-31TPS.fa ./TPS.fa >RJ-TAIR-TPS.fa
+linsi --thread 8 RJ-TAIR-TPS.fa > RJ-TAIR.mafft.fa
+trimal -in RJ-TAIR.mafft.fa -out RJ-TAIR.trim.fa -automated1
+nohup iqtree -s RJ-TAIR.trim.fa  -mset LG -bb 1000 -nt 30 &
+
+
+##P450
+##https://www.arabidopsis.org/servlets/Search?search_action=sendToSequenceDLAll&type=gene&pageNum=0&size=403&query_id=48237774下载拟南芥P450参考
+##http://pfam-legacy.xfam.org/family/PF00067#tabview=tab6下载PF00067.hmm
+##blast
+diamond makedb --in AathP450.pep -d AathP450.pep
+diamond blastp -d ./AathP450.pep -q /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/10-EVM/3-evm/Rjup_protein.fasta  -o matches.m8 -f 6 -p 30 --more-sensitive -e 1e-5
+awk -F "\t" '$11<1e-10' matches.m8|awk '{print $1}'|sort|uniq >matches.id ##265
+
+##hmm
+hmmsearch --cut_tc --domtblout PF00067.out  PF00067.hmm /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/10-EVM/3-evm/Rjup_protein.fasta
+grep -v "#" PF00067.out|awk '($7 + 0) < 1E-5'|cut -f1 -d  " "|sort -u  >PF00067.id ##241
+
+/home/lx_sky6/yt/soft/miniconda3/envs/orthofinder/bin/linsi --thread 30 3s.450.fa  > 3s.mafft.fa
+
+
+
+
+
+##独角金内脂
+PIN(生长素运出载体)
+PIN1 AT1G73590.1
+PIN2 AT5G57090.1
+PIN3 AT1G70940.1
+PIN4 AT2G01420.2
+PIN5 AT5G16530.1
+PIN6 AT1G77110.1
+PIN7 AT1G23080.1
+PIN8 AT5G15100.1
+
+
+
+##CXE-mediated SL catabolism
+##下载拟南芥AtCXE.fa作为参考
+##切记：建库用基因组的蛋白文件，query用拟南芥的下载的的基因蛋白序列
+
+cd /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/22-fenzhi/CXE/RC_CXE
+diamond makedb --in AtCXE.fa -d AtCXE.fa
+diamond blastp -d ../AtCXE.fa -q ../../../14-orthofinder/reference/Rhodiola_crenulata/dh_protein.fasta -o matches.m8 -f 6 -p 30 --more-sensitive -e 1e-5
+
+awk -F "\t" '$11<1e-20' matches.m8|awk '{print $1}'|sort|uniq  >Rc_CXE.id
+seqkit grep -f Rc_CXE.id /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/14-orthofinder/reference/Rhodiola_crenulata/dh_protein.fasta >Rc_CXE.fa
+cat ../AtCXE.fa Rc_CXE.fa >2CXE.fa
+
+/home/lx_sky6/yt/soft/miniconda3/envs/orthofinder/bin/linsi --thread 8 2CXE.fa > 2.mafft.fa
+trimal -in 2.mafft.fa -out 2.trim.fa -automated1
+nohup iqtree -s 2.trim.fa  -mset LG -bb 1000 -nt 14 &
+
+
+###AUX(生长素运入载体)
+#####下载拟南芥和水稻的AUX基因
+cd /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/22-fenzhi/IAA-import/
+
+diamond makedb --in 2AUX.fa -d  2AUX.fa
+diamond blastp -d 2AUX.fa -q ../Rjup_protein.fasta -o Rj_matches.m8 -f 6 -p 30 --more-sensitive -e 1e-10
+awk -F "\t" '$11<1e-10' Rj_matches.m8|awk '{print $1}'|sort|uniq >Rj_AUX.id
+seqkit grep -f Rj_AUX.id ../Rjup_protein.fasta >Rj_AUX.fa
+
+cat 2AUX.fa dh_AUX.fa jy_AUX.fa Rj_AUX.fa  xy_AUX.fa >6s_AUX.fa
+linsi --thread 8 6s_AUX.fa  > 6s_AUX.mafft.fa
+trimal -in 6s_AUX.mafft.fa -out 6s_AUX.trim.fa -automated1
+iqtree -s 6s_AUX.trim.fa -m MFP --mset LG --msub nuclear --rclusterf 10 -B 1000 --alrt 1000 -T AUTO
+
+###GH3基因（PF03321.hmm）
+
+hmmsearch --cut_tc --domtblout PF03321.out  PF03321.hmm ../Rjup_protein.fasta
+grep -v "#" PF03321.out|awk '($7 + 0) < 1E-10'|cut -f1 -d  " "|sort -u >RjGH3.id ##8个
+
+hmmsearch --cut_tc --domtblout Rc_PF03321.out  PF03321.hmm ../../9-braker-0308/dh_protein.fasta
+grep -v "#" Rc_PF03321.out|awk '($7 + 0) < 1E-10'|cut -f1 -d  " "|sort -u >RcGH3.id ##11个
+
+grep -v "#" Rw_PF03321.out|awk '($7 + 0) < 1E-10'|cut -f1 -d  " "|sort -u >RwGH3.id ##9个
+
+grep -v "#" Rs_PF03321.out|awk '($7 + 0) < 1E-10'|cut -f1 -d  " "|sort -u >RsGH3.id ##7个
+
+cat *.fa >5s_GH3.fa
+linsi --thread 8 5s_GH3.fa  > 6s_GH3.mafft.fa
+
+
+
+##ARF
+wget http://pfam-legacy.xfam.org/family/PF06507/hmm
+hmmsearch --cut_tc --domtblout PF06507.out  PF06507.hmm ../../10-EVM/4-evm-summary/Rjup_protein.fasta
+grep -v "#" PF06507.out|awk '($7 + 0) < 1E-10'|cut -f1 -d  " "|sort -u  >PF06507.id ##28
+
+diamond makedb --in AtARF.fa -d AtARF.fa
+diamond blastp -d AtARF.fa -q ../../10-EVM/4-evm-summary/Rjup_protein.fasta  -o matches.m8 -f 6 -p 30 --more-sensitive -e 1e-10
+awk -F "\t" '$11<1e-10' matches.m8|awk '{print $1}'|sort|uniq  >Rj_ARF_blastp.id
+comm -12  Rj_ARF_blastp.id PF06507.id >comm.id
+seqkit grep -f comm.id ../../10-EVM/4-evm-summary/Rjup_protein.fasta >Rj_comm.fa
+cat AtARF.fa Rj_comm.fa >2s_ARF.fa
+linsi --thread 8 2s_ARF.fa >2s_ARF.mafft.fa
+trimal -in 2s_ARF.mafft.fa -out 2s_ARF.trim.fa -automated1
+iqtree -s 2s_ARF.trim.fa -m MFP --mset LG --msub nuclear --rclusterf 10 -B 1000 --alrt 1000 -T AUTO
+
+
+
+
+
+### ABCB/PGP基因家族
+diamond makedb --in 2s_ABCB.fa -d  2s_ABCB.fa
+diamond blastp -d 2s_ABCB.fa -q ../../10-EVM/4-evm-summary/Rjup_protein.fasta -o Rj_matches.m8 -f 6 -p 30 --more-sensitive -e 1e-10
+awk -F "\t" '$11<1e-20' Rj_matches.m8|awk '{print $1}'|sort|uniq >Rj_ABCB.id ##53个
+
+awk -F "\t" '$11<1e-20' dh_matches.m8|awk '{print $1}'|sort|uniq >dh_ABCB.id ##55
+
+awk -F "\t" '$11<1e-20' Rs_matches.m8|awk '{print $1}'|sort|uniq >Rs_ABCB.id ##50
+
+awk -F "\t" '$11<1e-20' Rw_matches.m8|awk '{print $1}'|sort|uniq >Rw_ABCB.id ##60
+
+##pro
+seqkit grep -f Rj_ABCB.id ../../10-EVM/4-evm-summary/Rjup_protein.fasta|sed 's/>/>R.juparensis_/g' >Rj_ABCB.fa
+
+
+##cds
+seqkit grep -f dh_ABCB.id /home/lx_sky6/yxl/zangyaohongjingtian/complete/dh/dh.cds.fasta|sed 's/>/>R.crenulata_/g'|sed 's/gene=.*//g'  >dh_ABCB_cds.fa
+
+cat AtABC_cds.fa dh_ABCB.fa Osat_ABC.fa Rj_ABCB.fa Rs_ABCB.fa Rw_ABCB.fa  >6s_ABCB.fa
+linsi --thread 8 6s_ABCB.fa  > 6s_ABCB.mafft.fa
+trimal -in 6s_ABCB.mafft.fa  -out  6s_ABCB.trim.fa -automated1
+
+iqtree -s 6s_ABCB.trim.fa -m MFP --mset LG --msub nuclear --rclusterf 10 -B 1000 --alrt 1000 -T AUTO
+
+
+
+####TCP
+AT1G30210.1	AtTCP24
+AT1G35560.1	AtTCP23
+AT1G53230.1	AtTCP03
+AT1G58100.1	AtTCP08
+AT1G67260.1	AtTCP01
+AT1G68800.1	AtTCP12
+AT1G69690.1	AtTCP15
+AT1G72010.1	AtTCP22
+AT2G31070.1	AtTCP10
+AT2G37000.1	AT2G37000
+AT2G45680.1	AtTCP09
+AT3G02150.1	AtTCP13
+AT3G15030.1	AtTCP04
+AT3G18550.1	AtTCP18
+AT3G27010.1	AtTCP20
+AT3G45150.1	AtTCP16
+AT3G47620.1	AtTCP14
+AT4G18390.1	AtTCP02
+AT5G08070.1	AtTCP17
+AT5G08330.1	AtTCP21
+AT5G23280.1	AtTCP07
+AT5G41030.1	AT5G41030
+AT5G51910.1	AtTCP19
+AT5G60970.1	AtTCP05
+hmmsearch --cut_tc --domtblout PF03634.out  PF03634.hmm ../Rjup_protein.fasta
+grep -v "#" PF03634.out|awk '($7 + 0) < 1E-20'|cut -f1 -d  " "|sort -u >PF03634.id
+diamond makedb --in AtTCP.fa -d  AtTCP.fa
+diamond blastp -d AtTCP.fa -q ../Rjup_protein.fasta -o matches.m8 -f 6 -p 30 --more-sensitive -e 1e-5
+awk -F"\t" '$11<1e-20' matches.m8|awk '{print $1}'|sort|uniq >RjTCP_blastp.id
+comm -12 RjTCP_blastp.id PF03634.id >comm.id
+seqkit grep -f comm.id ../Rjup_protein.fasta >RjTCP13.fa
+
+cat AtTCP24.fa RjTCP13.fa >2sTCP.fa
+linsi --thread 8 2TCP.fa > 2.mafft.fa
+trimal -in 2.mafft.fa -out 2.trim.fa -automated1
+nohup iqtree -s 2.trim.fa  -mset LG -bb 1000 -nt 14 &
+
+
+
+###UGT基因家族（http://pfam-legacy.xfam.org/family/PF00201/hmm）
+hmmsearch --cut_tc --domtblout PF00201.out PF00201.hmm  ../../10-EVM/4-evm-summary/Rjup_protein.fasta
+
+grep -v "#" PF00201.out|awk '($7 + 0) < 1E-10'|cut -d  " " -f1|sort -u >RjUGT_blastp.id
+seqkit grep -f RjUGT_blastp.id ../../10-EVM/4-evm-summary/Rjup_protein.fasta  >RjUGT49.fa
+
+seqkit grep -f RcUGT_blastp.id ../../9-braker-0308/dh_protein.fasta  >RcUGT76.fa
+
+seqkit grep -f xyUGT_blastp.id ../../9-braker-0308/xy_protein.fasta  >xyUGT85.fa
+
+seqkit grep -f jyUGT_blastp.id ../../9-braker-0308/jy_protein.fasta  >jyUGT80.fa
+
+###diamond blastp -d At_24UGT1.fa -q ../../10-EVM/4-evm-summary/Rjup_protein.fasta -o Rj_matches.m8 -f 6 -p 30 --more-sensitive -e 1e-10
+##awk -F"\t" '$11<1e-10' Rj_matches.m8|awk '{print $1}'|sort|uniq >79.id
+###可不做
+
+
+###http://www.p450.kvl.dk/UGT.shtml下载拟南芥UGT序列
+seqkit grep -f At_24UGT1.id all_AtUGTPROT.fa|sed 's/ AC.*//g'|sed 's/*//g' >At_24UGT1.fa
+cat At_24UGT1.fa jyUGT80.fa RcUGT76.fa RjUGT49.fa xyUGT85.fa >5s_UGT.fa
+linsi --thread 8 5s_UGT.fa > 5s_UGT.mafft.fa
+trimal -in 5s_UGT.mafft.fa -out 5s_UGT.trim.fa -automated1
+
+
+###GPAT基因家族
+##1.下载拟南芥gpat基因
+AtGPAT.fa
+diamond makedb --in AtGPAT.fa -d  AtGPAT.fa
+diamond blastp -d  AtGPAT.fa -q ../Rjup_protein.fasta -o Rj_matches.m8 -f 6 -p 30 --more-sensitive -e 1e-10
+awk -F"\t" '$11<1e-20' Rj_matches.m8|awk '{print $1}'|sort|uniq  >RjGPAT.id ##14个 ##e-10:16个
+
+diamond blastp -d AtGPAT.fa -q /home/lx_sky6/yxl/zangyaohongjingtian/complete/dh/dh.protein.fasta -o Rc_matches.m8 -f 6 -p 30 --more-sensitive -e 1e-10
+awk -F"\t" '$11<1e-20' Rc_matches.m8|awk '{print $1}'|sort|uniq >RcGPAT.id ##15个 ##1e-10:16个
+
+diamond blastp -d AtGPAT.fa -q /home/lx_sky6/yxl/zangyaohongjingtian/complete/jy/jy_protein.fasta -o Rs_matches.m8 -f 6 -p 30 --more-sensitive -e 1e-10
+awk -F"\t" '$11<1e-20' Rs_matches.m8|awk '{print $1}'|sort|uniq >RsGPAT.id ##16个 ##1e-10:17个
+
+diamond blastp -d AtGPAT.fa -q /home/lx_sky6/yxl/zangyaohongjingtian/complete/xy/xy_protein.fasta -o Rw_matches.m8 -f 6 -p 30 --more-sensitive -e 1e-10
+awk -F"\t" '$11<1e-10' Rw_matches.m8|awk '{print $1}'|sort|uniq >RwGPAT.id ##14个 ##1e-10:15个
+
+cat *.fa >5s_GPAT.fa
+linsi --thread 8 5s_GPAT.fa > 5s_GPAT.mafft.fa
+trimal -in 5s_GPAT.mafft.fa -out 5s_GPAT.trim.fa -automated1
+iqtree -s 5s_GPAT.trim.fa -m MFP --mset LG --msub nuclear --rclusterf 10 -B 1000 --alrt 1000 -T AUTO
+
+
+
+###MADS
+PF00319.hmm
+hmmsearch --cut_tc --domtblout PF00319.out PF00319.hmm ../../10-EVM/4-evm-summary/Rjup_protein.fasta
+grep -v "#" PF00319.out|awk '($7 + 0) < 1E-5'|cut -f1 -d  " "|sort -u >RjMADS.id ##70个
+下载拟南芥146条MADS基因
+diamond makedb --in Aath-146MADS.fa -d  Aath-146MADS.fa
+diamond blastp -d  Aath-146MADS.fa -q ../../10-EVM/4-evm-summary/Rjup_protein.fasta  -o Rj_matches.m8 -f 6 -p 30 --more-sensitive -e 1e-10
+awk -F"\t" '$11<1e-10' Rj_matches.m8|awk '{print $1}'|sort|uniq >blastp-RjMADS.id ##73
+comm -12 blastp-RjMADS.id RjMADS.id >comm-MADS.id ##62
+seqkit grep -f comm-MADS.id ../../10-EVM/4-evm-summary/Rjup_protein.fasta >comm-MADS.fa
+cat comm-MADS.fa Aath-146MADS.fa >2s-MADS.fa
+linsi --thread 8 2s-MADS.fa > 2s_MADS.mafft.fa
+trimal -in 2s_MADS.mafft.fa -out 2s_MADS.trim.fa -automated1
+iqtree -s 2s_MADS.trim.fa -m MFP --mset LG --msub nuclear --rclusterf 10 -B 1000 --alrt 1000 -T AUTO
+
+
+
+###AUX_IAA基因家族
+下载拟南芥34个IAA基因
+diamond makedb --in TAIR_IAA.fa -d TAIR_IAA.fa
+diamond blastp -d  TAIR_IAA.fa -q ../Rjup_protein.fasta -o Rj_matches.m8 -f 6 -p 30 --more-sensitive -e 1e-5
+awk -F"\t" '$11<1e-20' Rj_matches.m8|awk '{print $1}'|sort|uniq >Rj_IAA.diamond.id ##56
+
+##pfam下载PF02309.hmm模型
+hmmsearch --cut_tc --domtblout PF02309.out  PF02309.hmm ../Rjup_protein.fasta
+grep -v "#" PF02309.out|awk '($7 + 0) < 1E-20'|cut -f1 -d  " "|sort -u >PF03634.id
+grep -v "#" PF02309.out|awk '($7 + 0) < 1E-10'|cut -f1 -d  " "|sort -u >>PF02309.id ##35个
+comm -12 PF02309.id Rj_IAA.diamond.id >comm.id ##34个
+seqkit grep -f comm.id ../Rjup_protein.fasta  >Rj_comm.fa
+cat Rj_comm.fa TAIR_IAA.fa >2s_AUX_IAA.fa
+linsi --thread 8 2s_AUX_IAA.fa > 2s_AUX_IAA.mafft.fa
+trimal -in 2s_AUX_IAA.mafft.fa -out 2s_AUX_IAA.trim.fa -automated1
+iqtree -s 2s_AUX_IAA.trim.fa  -m MFP --mset LG --msub nuclear --rclusterf 10 -B 1000 --alrt 1000 -T AUTO
+
+
+
+##PPR蛋白
+###http://pfam-legacy.xfam.org/family/PF01535/hmm
+
+hmmsearch --cut_tc --domtblout PF01535.out  PF01535.hmm  ../../10-EVM/4-evm-summary/Rjup_protein.fasta
+grep -v "#" PF01535.out|awk '($7 + 0) < 1E-10'|cut -f1 -d  " "|sort -u >PF01535.id ##632个
+
+
+##R gene
+
+
+
+
+NB-ARC:PF00931.hmm
+hmmsearch --cut_tc --domtblout PF00931.out  PF00931.hmm  ../../10-EVM/4-evm-summary/Rjup_protein.fasta
+grep -v "#" PF00931.out|awk '($7 + 0) < 1E-10'|cut -f1 -d  " "|sort -u >PF00931.id ##47
+
+RPW8:PF05659.hmm
+hmmsearch --cut_tc --domtblout PF05659.out  PF05659.hmm  ../../10-EVM/4-evm-summary/Rjup_protein.fasta
+grep -v "#" PF05659.out|awk '($7 + 0) < 1E-10'|cut -f1 -d  " "|sort -u >PF05659.id ##4
+
+TIR:PF01582.hmm
+hmmsearch --cut_tc --domtblout PF01582.out  PF01582.hmm  ../../10-EVM/4-evm-summary/Rjup_protein.fasta
+grep -v "#" PF01582.out|awk '($7 + 0) < 1E-10'|cut -f1 -d  " "|sort -u >PF01582.id ##24
+
+
+LRR: PF00560.hmm, PF07723.hmm, PF07725.hmm
+hmmsearch --cut_tc --domtblout PF00560.out  PF00560.hmm  ../../10-EVM/4-evm-summary/Rjup_protein.fasta
+grep -v "#" PF00560.out|awk '($7 + 0) < 1E-10'|cut -f1 -d  " "|sort -u >PF00560.id ##50
+
+hmmsearch --cut_tc --domtblout PF07723.out  PF07723.hmm  ../../10-EVM/4-evm-summary/Rjup_protein.fasta
+grep -v "#" PF07723.out|awk '($7 + 0) < 1E-10'|cut -f1 -d  " "|sort -u  ##0
+
+hmmsearch --cut_tc --domtblout PF07725.out  PF07725.hmm  ../../10-EVM/4-evm-summary/Rjup_protein.fasta
+grep -v "#" PF07725.out|awk '($7 + 0) < 1E-10'|cut -f1 -d  " "|sort -u  ##0
+
+cat PF00560.id PF00931.id PF01582.id PF05659.id|sort -u >NBS-LRR.id  ##105
+
+
+
+
+
+##NAM
+diamond makedb --in 3TB1.fa --db 3TB1.fa
+diamond blastp --query ../../10-EVM/4-evm-summary/Rjup_protein.fasta --db  4NAM.fa --out RJ_NAM.blast --outfmt 6 --max-target-seqs 5 --evalue 1e-10
+awk -F"\t" '$11<1e-10' RJ_NAM.blast |awk '{print $1}'|sort|uniq  >blast.out ##72
+
+hmmsearch --cut_tc --domtblout PF02365.out  PF02365.hmm ../../10-EVM/4-evm-summary/Rjup_protein.fasta
+grep -v "#" PF02365.out|awk '($7 + 0) < 1E-10'|cut -f1 -d  " "|sort -u >78hmm.out
+
+comm -12 78hmm.out blast.out >final.id
+
+
+
+
+
+
+##  23-Collinearity
+##软件Mcscan+jcvi
+##准备染色体级别的pep和cds序列
+cd /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/23-Collinearity
+##@@@由于两个人基因组都是evm的结果，所以名字都一样类似evm.model.Chr1.1，因此我把RJ的结果都在前面加上RJ的前缀进行区分,gff则在提取成RJ.gff之后进行修改即可。
+sed -i 's/>/>RJ./g' RJ.EVM.Chr.cds.fa
+sed -i 's/>/>RJ./g' RJ.EVM.Chr.pep.fa
+
+##分别对蛋白建库
+diamond makedb --in RJ.EVM.Chr.pep.fa  --db RJ.EVM.Chr.pep.fa
+diamond makedb --in dh.chr.pep.fa  --db dh.chr.pep.fa
+
+##两物种互相比对
+diamond blastp --query RJ.EVM.Chr.pep.fa --db dh.chr.pep.fa --out tmp_RJ_dh.blast --outfmt 6 --max-target-seqs 5 --evalue 1e-5
+diamond blastp --query dh.chr.pep.fa --db RJ.EVM.Chr.pep.fa --out tmp_dh_RJ.blast --outfmt 6 --max-target-seqs 5 --evalue 1e-5
+cat tmp_*.blast >RJ-dh.blast
+
+##过滤gff3文件
+awk '$3=="mRNA"'  RJ.EVM.Chr.gff|awk -F ";" '{print $1}'|awk '{print $1"\t"$9"\t"$4"\t"$5}'|sed 's/ID=//g' >RJ.gff
+##注意这里要与前面的保持一致，所以要把基因名字前面加上(RJ.)的前缀
+ sed -i 's/evm/RJ.evm/g' RJ.gff
+awk '$3=="mRNA"'  dh.chr.gff|awk -F ";" '{print $1}'|awk '{print $1"\t"$9"\t"$4"\t"$5}'|sed 's/ID=//g' >dh.gff
+cat RJ.gff dh.gff >RJ-dh.gff
+
+##运行Mcscan，注意blast和gff的前缀要保持一致
+/home/lx_sky6/software/MCScanX-master/MCScanX RJ-dh
+##输出共线性区块文件RJ-dh.collinearity
+
+##修改RJ-dh.collinearit成为jcvi anchors格式(共线性基因对文件)
+cat RJ-dh.collinearity|awk -F "\t" '{if ($1~/^## Alig/){print "##"} else if ($1 !~/#/) {print $2"\t"$3}}'|awk '{if ($1~/#/) {print $0} else if ($1~/^e/) {print $2"\t"$1"\t1000"} else {print $0"\t1000"}}' >RJ.dh.anchors
+##第一列为RJ第二列为dh，类似RJ.evm.model.Chr1.6163  evm.model.Chr1.2971     1000这样，1000为虚拟打分
+
+##修改dh.gff和RJ.gff为对应的基因位置信息文件（bed4格式）
+##gff:Chr1	RJ.evm.model.Chr1.1	4676	5757 ##chr id start end
+##bed: Chr1		4676	5757	RJ.evm.model.Chr1.1 ##chr start end id 
+
+awk '{print $1"\t"$3"\t"$4"\t"$2}' dh.gff >dh.bed
+awk '{print $1"\t"$3"\t"$4"\t"$2}' RJ.gff >RJ.bed
+
+##利用jcvi准备绘图文件
+##conda activate jcvi
+python -m jcvi.compara.synteny screen --minspan=10 --simple RJ.dh.anchors RJ.dh.anchors.new
+
+##生成染色体文件
+cut -f 1 dh.bed|sort -u |awk '{printf $0","}'|sed 's/,$/\n/' >dh.ids
+cut -f 1 RJ.bed|sort -u |awk '{printf $0","}'|sed 's/,$/\n/' >RJ.ids
+##注意print打印完当前行会自动加一个\n，printf则不会
+cat RJ.ids dh.ids >seqids
+##@@@@
+Chr1,Chr2,Chr3,Chr4,Chr5,Chr6,Chr7,Chr8,Chr9
+Chr1,Chr2,Chr3,Chr4,Chr5,Chr6,Chr7,Chr8,Chr9,Chr10
+###@@@@
+##手写配置文件，格式如下
+#y, xstart, xend, rotation, color, label, va,  bed
+ .6,     .1,    .8,       0,      , RJ, top, RJ.bed
+ .4,     .1,    .8,       0,      , dh, bottom, dh.bed
+#edges
+e, 0, 1, RJ.dh.anchors.simple
+
+##绘图
+python -m jcvi.graphics.karyotype seqids layout
+##生成karyotype.pdf文件
+
+
+
+##转录本定量
+cd ~/yt/20230106_baimaike/0115_transcript/Gene_count
+##加-e参数，不预测新转录本
+/home/lx_sky6/yt/soft/stringtie-2.1.3.Linux_x86_64/stringtie -e -p 10 -G ../../0105_YC_hifi/10-EVM/4-evm-summary/EVM.all.gtf -b ./RNA  -o ./stringtie_e.gtf ../map.rna.bam
+##prepDE.py3脚本对前一步得到的transcript.gtf文件进行表达定量
+##自行构建一个sample_list，用于prepDE.py的输入，sample_list提供了gtf文件的位置信息，左侧为命名，这一信息将作为之后表达矩阵的列名，右侧是gtf文件的位置，为了使prepDE脚本能够找到相应文件：leaf    ./stringtie_e.gtf
+/home/lx_sky6/yt/soft/stringtie-2.1.3.Linux_x86_64/prepDE.py -i sample_list.txt
+
+
+
+##featureCounts（）根据gtf第9列gene_id定量
+
+
+ln -s /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/10-EVM/4-evm-summary/EVM.all.gtf .
+#再将EVM.dh.gtf中的“transcript”替换为“gene” sed -i "s/transcript/gene/g" EVM.dh.gtf
+
+##构建索引
+hisat2_extract_splice_sites.py EVM.all.gtf >genome.ss
+hisat2_extract_exons.py EVM.all.gtf >genome.exon
+hisat2-build --exon genome.exon --ss genome.ss genome.Rhodiola_juparensis.fa genome 1>hisat2-build.log 2>&1
+
+##比对
+hisat2 --new-summary -p 30 --rna-strandness RF --all --no-mixed -x genome -1 ../../RNA.trim.1.fq.gz -2 ../../RNA.trim.2.fq.gz -S Rjup_leaf_1.sam 1>Rjup_leaf_1.log 2>&1 &
+
+##计数
+Rscript /home/lx_sky6/yt/TEanalysis/TEExpressioin/11.software/RunFeatureCounts/run-featurecounts.R -g EVM.all.gtf -s 2  -b Rjup_leaf_1.sam -o leaf &
+
+
+##结果
+gene_id counts  fpkm    tpm     cpm
+evm.model.Chr1.1        38      4.99143627619047        4.12440891273545        1.60225104465714
+evm.TU.Chr1.2   105     9.22348463207235        7.62133785108269        4.42727262339473
+
+
+
+##htseq
+htseq-count -f bam -r pos -s reverse -a 10 -t exon -i transcript_id -m union ../../map.rna.bam /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/10-EVM/4-evm-summary/EVM.all.gtf  > counts.txt
+
+
+
+
+##27-mauve
+conda activate mauve
+
+##2. Mauve根据参考重排基因组
+cd ~/yt/20230106_baimaike/0105_YC_hifi/27-mauve
+java -Xmx500m -cp /home/lx_sky6/software/miniconda3/envs/mauve/share/mauve-2.4.0.snapshot_2015_02_13-4/Mauve.jar  org.gel.mauve.contigs.ContigOrderer -output ./out  -ref xy_chromosome.fasta -draft genome.Rhodiola_juparensis_nomask_chr.fa
+
+##3. mauveAligner对齐基因组
+cd ~/yt/20230106_baimaike/0105_YC_hifi/27-mauve
+
+mauveAligner --output=./mauvealign/three --output-alignment=./mauvealign/three_align ./out/alignment1/genome.Rhodiola_juparensis_nomask_chr.fa  ./out/alignment1/genome.Rhodiola_juparensis_nomask_chr.fa.sslist  ./out/alignment1/xy_chromosome.fasta  ./out/alignment1/xy_chromosome.fasta.sslist
+
+
+
+
+
+
+###pathview
+grep -f RJ_positive_genome_list2.txt ../11-eggnog/Rj_annotation.emapper.annotations|cut -d '    ' -f1,12|sed 's/ko://g' >positiveID2ko
+
+grep -wf RJ_positive_genome_list2.txt ../../0115_transcript/Gene_count/stringtie/transcript_count_matrix.csv|sed 's/,/\t/g' >positive_cunts
+
+library(tidyverse)
+expan2count <- read_delim("expan2count", 
+                          "\t", escape_double = FALSE, trim_ws = TRUE)
+```
+ID      count
+evm.model.Chr1.29       124
+evm.model.Chr1.46       348
+evm.model.Chr1.64       199
+```
+expanID2ko <- read_delim("expanID2ko.txt", 
+                               "\t", escape_double = FALSE, trim_ws = TRUE)
+```
+evm.model.Chr1.100	-
+evm.model.Chr1.178	-
+evm.model.Chr1.207	-
+evm.model.Chr1.241	-
+evm.model.Chr1.316	K11420
+```
+
+tmp =left_join(expan2count,expanID2ko,by=c("ID"="ID")) %>% arrange(desc(count))
+write.table(tmp, file = "gene_count_ko.txt", sep = "\t",quote = FALSE)
+
+
+if (!require("BiocManager", quietly = TRUE))
+  install.packages("BiocManager")
+BiocManager::install("pathview")
+library(pathview)
+
+去基迪奥输出结果的out.path.xls中找到自己想要的通路(00640)id存入id.txt
+sed -i 's/;/\n/g' 00640.txt
+grep -f 00640.txt gene_count_ko.txt|awk '{print $4"\t"$3}' >00640ko2count
+在00640ko2count开头行加入行名ko	log2FC
+
+X00640ko2count <- read_delim("00640ko2count","\t", escape_double = FALSE, trim_ws = TRUE)
+geneList_ko = X00640ko2count$log2FC
+names(geneList_ko) = X00640ko2count$ko
+sort(geneList_ko,decreasing = T)
+pathview(gene.data = geneList_ko,pathway.id = "00640",
+         species = "ko",kegg.dir = "/home/lx_sky6/yt/database/KEGG/pathview",
+         limit = list(gene=max(abs(geneList_ko)),cpd=1))
+
+
+
+##31. 假基因
+##参考https://yanzhongsino.github.io/2022/09/07/bioinfo_pseudogene_PseudogenePipeline/
+
+下载https://github.com/ShiuLab/PseudogenePipeline直接使用
+
+下载依赖https://fasta.bioch.virginia.edu/wrpearson/fasta/fasta36/fasta-36.3.8h.tar.gz
+tar -zxvf fasta-36.3.8h.tar.gz
+cd src
+make -f ../make/Makefile.linux_sse2 all
+The executable programs will then be found in ../bin
+下载安装依赖 RepeatMasker
+
+文件准备
+genome.fa：基因组文件，建议用repeats.gff为基因组的重复序列做mask后使用genome.repeatmask.fa，以减少计算量
+sample.protein.fa：注释的基因对应的蛋白组
+tblastn.out：genome.repeatmask.fa和sample.protein.fa进行tblastn获得的输出文件
+sample.gff3：基因组的蛋白编码基因注释文件，有具体的格式要求
+
+
+##tblastn.out文件(600MB-52个小时)
+export PATH=/home/lx_sky6/software/miniconda3/bin:$PATH
+cd /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/31-Pseudogene
+makeblastdb -in genome.repeatmask.fa  -dbtype nucl -out  genome.repeatmask.fa
+tblastn -db genome.repeatmask.fa -query genome.proteins.fa -num_threads 60 -out tblastn.out -outfmt 6 # tblastn比对，输出tblastn.out
+
+##gff3文件格式类似普通的gff3格式，共九列。但有很具体的要求，主要是对第九列内容的要求，可参照软件给的例子进行增添修改以符合要求。
+
+具体格式要求：
+gene行，第九列包含Name=信息，值可与ID=信息一致
+mRNA行，第九列包含longest=1或者longest=0信息，用于可变剪切筛选，1代表最长可变剪切，0代表非最长可变剪切。
+mRNA,exon,CDS,UTR行，第九列都包含pacid=信息，值可与Parent=信息一致，一个gene内部的所有pacid值应相同。
+
+##用PseudogenePipeline鉴定假基因
+##########################################################################
+p_seq=genome.proteins.fa
+g_seq=genome.repeatmask.fa
+#b_out=test_prot25_tblastn0
+#b_format=pairwise
+b_out=tblastn.out
+b_format=tabular
+b_filter=y
+p_codes=/home/lx_sky6/yt/soft/PseudogenePipeline/_scripts
+f_dir=/home/lx_sky6/yt/soft/fasta-36.3.8h/bin
+##f_dir=/home/shius/github/fasta36/bin
+f_prog=tfasty36
+blosum=/home/lx_sky6/yt/soft/PseudogenePipeline/_example_files/blosum50.matrix
+gff=EVM.all_Pseudogene_FINAL.gff
+r_dir=/home/lx_sky6/software/RepeatMasker/RepeatMasker
+r_species=viridiplantae
+r_cut=300
+r_div=30
+il_t=456
+overlap=0
+##########################################################################
+##运行
+python /home/lx_sky6/yt/soft/PseudogenePipeline/_scripts/PseudogenePipeline.py /home/lx_sky6/yt/soft/PseudogenePipeline/_example_files/parameter_file
+
+##结果在_results下
+
+##假基因后续分析
+##批量计算pseudogene和功能性gene之间的Ks
+
+1.准备sample.pairs文件
+mkdir next_analysis && cd next_analysis
+cat ../_results/tblastn.out_parsed.4col.true.RMfilt.hiConf.cdnm|grep -v '#' |sed -e 's/\t.*//g' -e 's/_/\t/g' >sample.pairs
+
+2. 准备用于计算Ks的CDS序列文件(all.cds)和氨基酸序列文件(all.pep)
+cat tblastn.out_parsed.4col.true.RMfilt.hiConf.cdnm.gff |sed 's/ShiuLab		pseudogene/ShiuLab	CDS/g' >tmp.gff ##用gffread提取是记得把pseudogene改成CDS
+2.1 提取cds序列
+gffread tmp.gff -g ../../genome.repeatmask.fa -x pseudo.cds
+##或者用 cat ../_results/tblastn.out_parsed.4col.true.fa.RMfilt.hiConf.cdnm|grep -v '#' >pseudo.cds
+
+2.2 合并假基因CDS序列和基因组所有真基因的CDS序列（sample.cds）到一个文件all.cds
+cat pseudo.cds ../../../10-EVM/4-evm-summary/Rjup_cds.fasta >all.cds
+
+2.3 提取pep
+gffread tmp.gff -g ../../genome.repeatmask.fa -y pseudo.pep
+2.4 合并假基因氨基酸序列和基因组所有真基因的氨基酸序列（sample.pep）到一个文件all.pep
+cat pseudo.pep ../../genome.proteins.fa >all.pep
+
+3. 计算Ks
+ParaAT比对sample.pairs指定的基因对的氨基酸序列，并转化成比对的CDS序列，并可指定输出为axt格式。
+ParaAT.pl -g -t -h sample.pairs -n all.cds -a all.pep -m mafft -p proc -f axt -o sample.paraat 2> paraat.log &
+
+cd sample.paraat # 进入ParaAT.pl生成的文件夹
+find ./ -type f -name "*axt"|xargs ls >>../all_axt.id ##避免参数过长
+for i in $(cat ../all_axt.id);do KaKs_Calculator -i $i -o ${i}_yn.kaks -m YN;done #用YN模型计算每个gene对的KaKs，生成四列数据，gene对，Ka，Ks，Ka/Ks
+find ./ -type f -name "*_yn.kaks"|xargs ls >>../all_kaks.id
+for i in $(cat ../all_kaks.id);do awk 'NR>1{print $1"\t"$3"\t"$4"\t"$5}' $i >>../all.kaks.txt;done #合并kaks到all.kaks文件
+
+
+
+
+##基因簇鉴定
+http://www.chenlianfu.com/?p=2205
+
+conda creat -n antismash python=3.5
+conda activate antismash
+conda install hmmer2 hmmer diamond fasttree prodigal blast muscle glimmerhmm
+
+cd ~/software
+wget -c https://dl.secondarymetabolites.org/releases/5.1.1/antismash-5.1.1.tar.gz
+tar -zxvf antismash-5.1.1.tar.gz
+python3 -m pip install --user ./antismash-5.1.1
+
+
+
+
+
+
+

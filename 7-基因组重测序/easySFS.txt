@@ -1,0 +1,16 @@
+##准备easySFSd的两个输入文件
+1. SNPs
+2. pop.txt
+```
+64-HNCD-3 pop1
+53-LNFS pop1
+67-HBSZ pop2
+85-HBSZ-4 pop2
+82-HBSZ-1 pop2
+94-CQFD-1 pop3
+56-JSSQ pop3
+69-SDTA pop4
+90-SDTA-1 pop4
+```
+##easysF5.py 以投影的方式构建数据矩阵，在构建SFS时，我们需要给参数 -proj 提供投影参数值，因此我们需要先使用 --preview 功能获得(投影值，独立位点)列表，从而选取合适的投影值
+python /home/lx_sky6/yt/soft/easySFS-master/easySFS.py -i all.filtered.snp.vcf -p pop.txt --preview

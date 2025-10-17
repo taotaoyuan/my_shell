@@ -1,0 +1,69 @@
+cd expansion
+
+cat /home/Acacia/Angiospermae/cafe/summary_run1_fams.txt| grep "amel<" | sed "s/,/\n/g" | grep "+" |cut -d "[" -f 1 >expansion.list
+## 154 significantly expanded families
+
+##OG0000321: amel|evm.model.Chr11.2563 amel|evm.model.Chr11.2565
+##OG0000177
+OG0000021
+for id in $(cat expansion.list1)
+ do
+  cat ../../12-orthofinder/Results*/Orthogroups/Orthogroups.txt | grep "$id" | sed "s/ /\n/g" | grep "Trichonephila_antipodiana" > $id.list1
+  echo "$id	$(cat $id.list1 | wc -l)" >> gene.number
+ done
+
+
+##
+for id in $(cat ../13-cafe/expansion/expansion.list); do cat ../12-orthofinder/Results*/Orthogroups/Orthogroups.txt |grep '$id'|sed 's/ /\n/g'|grep 'Trichonephila_antipodiana' >$id.list; echo "$id $(cat $id.list | wc -l)" >> gene.number; done
+##
+
+
+
+cat /home/Acacia/Angiospermae/function_annotation/IPRSCAN.result | grep "GO:" | awk '{print $1}' | sort | uniq > all_gene_with_go.list
+
+## evm.model.Chr10.100
+##
+for gene in $(cat all_gene_with_go.list)
+do
+cat /home/Acacia/Angiospermae/function_annotation/IPRSCAN.result | grep "$gene" | grep "GO:"|cut  -f14| sed "s/|/\n/g" >temp.list
+cat temp.list | sort | uniq | sed "s/$/\t$gene/g" >> term2gene.txt
+done
+##
+
+for gene in $(cat all_gene_with_go.list)
+  do
+    cat ../enrichment_go/IPRSCAN.result | grep "$gene" | grep "GO:"|cut  -f14| sed "s/|/\n/g" >temp.list
+    cat temp.list | sort | uniq | sed "s/$/\t$gene/g" >> term2gene.txt
+    rm temp.list
+  done
+  
+  cat /home/Acacia/Angiospermae/go-basic.obo | sed -n "/^id: GO:/,/^namespace:/p"| awk '{if(NR%3!=0)ORS=" ";else ORS="\n"}1' | sed "s/id: //g" | sed "s/ name: /\t/g" | sed "s/ namespace: /\t/g" > /home/Acacia/Angiospermae/GO.descriptions
+  
+  cat /home/Acacia/Angiospermae/GO.descriptions | cut -d "  " -f 1,2 > term2name.txt
+  
+  
+  for family in $(cat ./enrichment_go/expansion.list); do cat ./Orthogroup_Sequences/$family.fa | grep "evm.model" | sed "s/>evm.model-//g"  >> temp1.list; done
+  cat all_gene_with_go.list | grep -f temp1.list | tr "\n" "," | sed "s/,$//g" > gene.txt
+  ##(evm.model.Chr1.1475)
+  
+  ##
+  for family in $(cat ../13-cafe/expansion/expansion.list); do cat ./12-orthofinder/Results*/Orthogroup_Sequences/$family.fa | grep "Trichonephila_antipodiana" | sed "s/>Trichonephila_antipodiana-//g"  >> temp1.list; done
+  (Trichonephila_antipodiana-00005795-RA)
+  ##
+  
+##R package 'clusterProfiler'
+library('readr')
+library('clusterProfiler')
+gene <- read_delim("gene.txt", ",", escape_double = FALSE, col_names = FALSE, trim_ws = TRUE)
+term2gene <- read_delim("term2gene.txt", "\t", escape_double = FALSE, col_names = FALSE, trim_ws = TRUE)
+term2name <- read_delim("term2name.txt", "\t", escape_double = FALSE, col_names = FALSE, trim_ws = TRUE)
+x <- enricher(gene,TERM2GENE=term2gene,TERM2NAME=term2name,pvalueCutoff = 0.01, pAdjustMethod = "BH", qvalueCutoff = 0.05)
+barplot(x, showCategory=20)
+dotplot(x, showCategory=20)
+write.table(as.data.frame(x),'go.expansion.txt', sep ='\t', row.names=FALSE, quote= FALSE)
+
+
+##KEGG（）
+cat ko00001.keg | grep '\[PATH:'|sed "s/^.\{11\}//g"|sed "s/]//g"| sed "s/\[PATH:/\t/g"| cut -f2 >c1
+cat ko00001.keg | grep '\[PATH:'|sed "s/^.\{11\}//g"|sed "s/]//g"| sed "s/\[PATH:/\t/g"| cut -f1 >c2
+paste c1 c2 >term2name_ko.txt

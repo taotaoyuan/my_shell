@@ -1,0 +1,21 @@
+library(ggplot2) #导入ggplot2包
+
+time <- read.table("RJ.insert.time") #读取文件
+na.omit(time)
+den <- density(time$V2) #计算时间密度
+denx=den$x  #保存X轴
+deny=den$y  #保存Y轴
+##denx[which.max(deny)] #就是最大密度所在年份
+
+p <- 
+  ggplot()+
+  geom_density(mapping=aes(x=time$V2),fill="dodgerblue2",alpha=0.5)+
+  geom_vline(xintercept = denx[which.max(deny)])+
+  #下面几行根据具体情况修改
+  geom_segment(mapping=aes(xend=denx[which.max(deny)],yend=0.145,x=5,y=0.16),arrow = arrow(length=unit(0.2, "cm")))+
+  annotate("text", x = 10, y = 0.16,label = paste(round(denx[which.max(deny)],4),"MYA"),size=4)+
+  labs(x="LTR insertion time (Million Year Ago)",y="Density")+
+  xlim(c(0,15))+
+  theme_classic()
+
+ggsave("RJ_LTR_insert_time.pdf",p,width = 210*0.4 , height = 210*0.4,units="mm")

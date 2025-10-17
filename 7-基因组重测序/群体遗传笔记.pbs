@@ -1,0 +1,592 @@
+#!/bin/bash
+
+#PBS -N all_gatk2
+#PBS -l nodes=2:ppn=64
+#PBS -l walltime=9999:00:00
+#PBS -q high
+
+cd /public/lx_sky/ayu/resequencing/vcf
+
+#提取基因型
+#java -Xmx256G -jar /home/lx_sky6/software/gatk-4.2.3.0/gatk-package-4.2.3.0-local.jar GenotypeGVCFs -R dh_hic.fasta -V All_samples.g.vcf.gz -O genotype.vcf.gz
+
+#提取SNP
+#java -Xmx256G -jar /home/lx_sky6/software/gatk-4.2.3.0/gatk-package-4.2.3.0-local.jar SelectVariants -R dh_hic.fasta -O SNPs.vcf --variant genotype.vcf.gz --select-type-to-include SNP
+
+#过滤SNP
+#java -Xmx256G -jar /home/lx_sky6/software/gatk-4.2.3.0/gatk-package-4.2.3.0-local.jar VariantFiltration \
+    -V SNPs.vcf \
+    -filter "QD < 2.0" --filter-name "QD2" \
+    -filter "QUAL < 30.0" --filter-name "QUAL30" \
+    -filter "SOR > 3.0" --filter-name "SOR3" \
+    -filter "FS > 60.0" --filter-name "FS60" \
+    -filter "MQ < 40.0" --filter-name "MQ40" \
+    -filter "MQRankSum < -12.5" --filter-name "MQRankSum-12.5" \
+    -filter "ReadPosRankSum < -8.0" --filter-name "ReadPosRankSum-8" \
+    -O SNPs_filtered.vcf
+
+#删除不满足要求的SNP
+java -Xmx128G -jar /home/lx_sky6/software/gatk-4.2.3.0/gatk-package-4.2.3.0-local.jar SelectVariants  -R dh_hic.fasta -V SNPs_filtered.vcf --exclude-filtered  -O SNPs.filtered.remove.vcf
+
+#参数解释：To obtain reliable results for the popula-tionhistoryofmulberry,SNPs were first filtered by removing those with low MAF(≤0.05)and low genotype rate(≤0.5)
+vcftools --vcf SNPs.filtered.remove.vcf --max-missing 0.5 --maf 0.05 --min-alleles 2 --max-alleles 2  --recode --recode-INFO-all --out SNPs.filtered.remove2.vcf
+
+#使用maf=0.1进一步过滤SNP，用于lfmm和RDA分析
+vcftools --vcf /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --maf 0.1 --recode --recode-INFO-all --out SNPs.filtered.remove3.vcf
+
+#提取出特定居群的个体文件
+vcftools --vcf SNPs.filtered.remove2.vcf.recode.vcf --keep smc_pop.txt --recode --recode-INFO-all --out rhodiola_smc_45.vcf
+
+
+
+
+#对得到的SNP进行注释(使用annovar,这一部分是采用美吉给的gff文件来做SNP的注释Rc_meiji.gff)
+#下载
+wget http://www.openbioinformatics.org/annovar/download/0wgxR2rIVP/annovar.latest.tar.gz
+#下载
+wget http://hgdownload.cse.ucsc.edu/admin/exe/linux.x86_64/gtfToGenePred
+wget http://hgdownload.cse.ucsc.edu/admin/exe/linux.x86_64/gff3ToGenePred
+chmod +x gtfToGenePred
+
+#过滤第七列和第八列同时含有.的行
+awk '$7 !~ /\./ || $8 !~ /\./' Rc_meiji.gff > Rc_meiji2.gff
+gffread Rc_meiji2.gff -T -o Rc_meiji2.gtf
+/public/lx_sky/ayu/resequencing/snp/annovar/script/gtfToGenePred -genePredExt Rc_meiji2.gtf genome_refGene.txt
+
+
+#准备输入文件
+#gff3
+/public/lx_sky/ayu/resequencing/snp/annovar/script/gff3ToGenePred Rc_meiji.gff Rc_refGene.txt
+#gtf
+/public/lx_sky/ayu/resequencing/snp/annovar/script/gtfToGenePred -genePredExt Rc.gtf genome_refGene.txt
+#gff转换成gtf
+gffread Rc.gff -T -o Rc.gtf
+#gtf转换成gff
+gffread Rc.gtf -o- > Rc.gff
+#生成refgene格式
+/home/lx_sky6/software/annovar/retrieve_seq_from_fasta.pl --format refGene --seqfile dh_hic.fasta genome_refGene.txt --out genome_refGeneMrna.fa
+
+## 生成表格格式输入文件
+/home/lx_sky6/software/annovar/convert2annovar.pl -format vcf4 -allsample -withfreq /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf  >all.snp.vcf.annovar.input
+
+## 进行变异注释 如果需要所有信息，添加-separate
+/home/lx_sky6/software/annovar/annotate_variation.pl -geneanno --neargene 2000 -buildver genome -dbtype refGene -outfile all.anno -exonsort all.snp.vcf.annovar.input ./
+
+#统计结果
+less -S all.anno.variant_function|cut -f 1|sed 's/;/\n/g' |sort -u
+
+less -S all.anno.variant_function|cut -f 1|sed 's/;/\n/g' |sort |uniq -c
+
+less -S all.anno.exonic_variant_function|awk '{print $2}' |sort |uniq -c
+#stop gain 突变导致终止密码子的获得，#stop loss 突变导致终止密码子的消失
+
+
+#目前来看，LD过滤的SNP被认为是中性SNP，一般仅用于群体结构研究。
+#使用过滤的SNP进行群体结构分析
+
+#过滤LD，分两步进行。过滤LD的SNP数据集可以用于群体结构分析（This was done to reduce SNP redundancy caused by LD, and resulted in a total of 14,409 representative SNPs being extracted）
+plink --vcf SNPs.filtered.remove2.vcf.recode.vcf --indep-pairwise 50 10 0.3 --out tmp.ld --allow-extra-chr --set-missing-var-ids @:#
+
+plink --vcf SNPs.filtered.remove2.vcf.recode.vcf --make-bed --extract tmp.ld.prune.in --out all.LDfilter --recode vcf-iid  --keep-allele-order  --allow-extra-chr --set-missing-var-ids @:#
+
+#过滤LD，分两步进行。这个参数严格一些，得到的SNP少一些（可参考Genomic insights into local adaptation and future climate-induced vulnerability of a keystone forest tree in East Asia）
+plink --vcf /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --indep-pairwise 50 10 0.2 --out tmp.ld --allow-extra-chr --set-missing-var-ids @:#
+
+plink --vcf /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --make-bed --extract tmp.ld.prune.in --out all.LDfilter --recode vcf-iid  --keep-allele-order  --allow-extra-chr --set-missing-var-ids @:#
+
+
+#构建发育树，将vcf转换为phylip文件
+python /public/lx_sky/ayu/resequencing/snp/script/vcf2phylip-2.8/vcf2phylip.py -i /public/lx_sky/ayu/resequencing/snp/population_structure/all.LDfilter.vcf
+
+#Phylip构建NJ树
+conda activate phylip
+
+phylip seqboot  将bootstrap设置为100次，接得到的outfile文件名换成seqboot.out
+
+phylip dnadist   选T，设置Transition/transversion的比值为2.3628，选M，然后选D，然后设置为100，然后选Y开始运行
+
+#VCF2Dis构建NJ树
+下载 wget https://github.com/hewm2008/VCF2Dis/archive/v1.50.tar.gz
+
+/home/lx_sky6/software/VCF2Dis-1.50/bin/VCF2Dis -i /public/lx_sky/ayu/resequencing/snp/population_structure/all.LDfilter.vcf -o all.LDfilter.mat
+
+参照网站说明建树
+https://github.com/hewm2008/VCF2Dis?tab=readme-ov-file
+
+
+structure分析
+#创建bed文件
+plink --vcf all.LDfilter.vcf --make-bed --out all  --allow-extra-chr --keep-allele-order --double-id --set-missing-var-ids @:#
+
+#生成9个计算k值的脚本
+seq 2 9 | awk '{print "admixture --cv -j2 all.bed "$1" 1>admix."$1".log 2>&1"}' > admixture.sh
+
+#vi编辑器将所有生成的命令改成如下形式
+nohup admixture --cv -j2 all.bed 2 1>admix.2.log 2>&1 &
+nohup admixture --cv -j2 all.bed 3 1>admix.3.log 2>&1 &
+
+#修改bim文件以供admixture识别。即将第一列替换成数字1
+awk '{print $2, $3, $4, $5, $6}' OFS="\t" all.bim > change.bim
+sed -i 's/^/1 /g' change.bim
+手动将change.bim修改为all.bim
+sh admixture.sh
+
+#R包画图，需安装"argparser"和"pophelper"两个包
+#for argparser
+install.packages("argparser")
+
+#for pophelper参考网站 http://www.royfrancis.com/pophelperShiny/
+首先：install.packages(c("ggplot2","gridExtra","label.switching","tidyr","remotes",
+                   "colourpicker","DT","highcharter","htmlwidgets","magrittr",
+                   "markdown","RColorBrewer","shiny","shinyAce","shinyBS",
+                   "shinythemes","shinyWidgets","viridisLite","writexl"),
+                   repos = "http://cran.us.r-project.org")
+第二：remotes::install_github('royfrancis/pophelper')
+
+#基于树文件提取样本顺序,由于样本名称多样化，不一定前面就是“GA”，所以这一步可自己手动添加样本顺序
+less file.nwk |sed 's/[(),]\+/\n/g' |grep "GA"|awk -F ":" '{print $1}' > sample_order.txt
+
+##R包画图脚本，使用现成脚本，基于wnidows中的命令终端调用R进行画图
+windows+R   cmd 打开windows中的命令终端
+#将R添加进环境变量，依据R的bin文件夹所在的位置
+path=D:\R-4.0.0\bin
+#依据相应文件夹，文件的位置画图
+Rscript C:\Users\25012\Desktop\script\draw_admixture.R C:\Users\25012\Desktop\tmp7\structure\result C:\Users\25012\Desktop\tmp7\structure\all.nosex structure
+```
+
+
+#pca分析
+plink --vcf /public/lx_sky/ayu/resequencing/snp/population_structure/all.LDfilter.vcf --pca 130 --out  PCA_out --allow-extra-chr --double-id --set-missing-var-ids @:#
+
+#计算主成分一，主成分二的方差解释度(PCA_out.eigenval特征值，里面是每个PCA的方差)
+awk '{sum += $1}END{print sum}' PCA_out.eigenval
+#142.014为上一步得到的值
+awk '{print $1/139.602}' PCA_out.eigenval
+
+#作图
+#Chiplot作图
+path=D:\R-4.0.0\bin
+
+Rscript C:\Users\25012\Desktop\script\draw_PCA.R C:\Users\25012\Desktop\script\PCA_out.eigenvec 1 2 C:\Users\25012\Desktop\tmp7\sample.pop PCA_out_figure
+```
+
+#PSMC种群动态分析
+#软件安装在/home/lx_sky6/software/psmc-0.6.5/psmc
+构建索引
+bowtie2-build dh_hic.fasta dh
+#比对
+bowtie2 -x dh -p 80 -1 reads.1.fastq -2 reads.2.fastq -S bowtie2.sam
+#生成bam文件，并排序
+samtools sort -o bowtie2_sort.bam -O BAM -@ 40 -m 4G bowtie2.sam
+#生成bcf文件
+conda activate yt
+
+samtools mpileup -C50 -uf dh_hic.fasta KD6.sort.bam > kd6_psmc.bcf
+
+bcftools call -c kd6_psmc.bcf > kd6_psmc.vcf
+
+vcfutils.pl vcf2fq -d 10 -D 100 kd6_psmc.vcf | gzip > kd6.fq.gz
+
+/home/lx_sky6/software/psmc-0.6.5/utils/fq2psmcfa -q20 kd6.fq.gz > kd6.psmcfa
+
+/home/lx_sky6/software/psmc-0.6.5/utils/splitfa kd6.psmcfa > kd6.split.psmcfa
+
+/home/lx_sky6/software/psmc-0.6.5/psmc -N25 -t15 -r5 -p "4+25*2+4+6" -o kd6.psmc kd6.psmcfa
+
+cat *.psmc > combined.psmc
+cat KD6.psmc round-*.psmc > combined.psmc
+
+#用田老师服务器
+perl /home/yuxiaolei/data/script/psmc-0.6.5/utils/psmc_plot.pl -u 8.21e-09 -g 4 combineplot combined.psmc
+
+perl /home/yuxiaolei/data/script/psmc-0.6.5/utils/psmc_plot.pl -u 8.21e-09 -g 4 KD6plot KD6.psmc
+perl /home/yuxiaolei/data/script/psmc-0.6.5/utils/psmc_plot.pl -u 8.21e-09 -g 4 WC2plot WC2.psmc
+perl /home/yuxiaolei/data/script/psmc-0.6.5/utils/psmc_plot.pl -u 8.21e-09 -g 4 WC3plot WC3.psmc
+perl /home/yuxiaolei/data/script/psmc-0.6.5/utils/psmc_plot.pl -u 8.21e-09 -g 4 HY1plot HY1.psmc
+perl /home/yuxiaolei/data/script/psmc-0.6.5/utils/psmc_plot.pl -u 8.21e-09 -g 4 SDDZ1plot SDDZ1.psmc
+perl /home/yuxiaolei/data/script/psmc-0.6.5/utils/psmc_plot.pl -u 8.21e-09 -g 4 BBL3plot BBL3.psmc
+perl /home/yuxiaolei/data/script/psmc-0.6.5/utils/psmc_plot.pl -u 8.21e-09 -g 4 CNH4plot CNH4.psmc
+perl /home/yuxiaolei/data/script/psmc-0.6.5/utils/psmc_plot.pl -u 8.21e-09 -g 4 KRL2plot KRL2.psmc
+perl /home/yuxiaolei/data/script/psmc-0.6.5/utils/psmc_plot.pl -u 8.21e-09 -g 4 KRL2plot LDS5.psmc
+perl /home/yuxiaolei/data/script/psmc-0.6.5/utils/psmc_plot.pl -u 8.21e-09 -g 4 KRL2plot SJLS2.psmc
+
+# x为该物种繁殖一代的时间，比如人的默认为25年，该处值为-g 25.
+# y为该物种碱基替换率，可由进化树的枝长除以r8s评估该物种的分歧时间得到
+
+
+
+samtools mpileup -C50 -uf dh_hic.fasta KD6.sort.bam | bcftools view -c  \
+      | vcfutils.pl vcf2fq -d 10 -D 100 | gzip > kd6.fq.gz
+
+
+
+
+#Fitcoal估算种群历史动态
+#测试数据，软件成功运行
+java  -cp FitCoal.jar FitCoal.calculate.SinglePopDecoder -table tables/ -input example/constant.model.sfs.txt -output example/constant.model.sfs.output -mutationRate 0.000012 -generationTime 24 -genomeLength 10000
+失败，输入文件不知道怎么生成
+#smcc
+docker run --rm -v $PWD:/mnt terhorst/smcpp:latest 
+
+#stairy估算种群历史动态
+/public/lx_sky/ayu/resequencing/snp/stairway/easySFS/easySFS.py -i /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf -p pops.txt -a -f --preview
+
+HG
+(2, 1451603)	(3, 2177405)	(4, 2650732)	(5, 2997822)	(6, 3268051)	(7, 3486107)	(8, 3666310)  (9, 3817793)	(10, 3946783)	(11, 4057735)	(12, 4153957)	(13, 4237977)	(14, 4311773)	(15, 4376921) (16, 4434695)	(17, 4486140)	(18, 4532120)	(19, 4573356)	(20, 4610458)	(21, 4643941)	(22, 4674244) (23, 4701711)	(24, 4726732)	(25, 4749498)	(26, 4770368)	(27, 4789430)	(28, 4807004)	(29, 4823089) (30, 4838022)	(31, 4851697)	(32, 4864495)	(33, 4876169)	(34, 4887229)	(35, 4897180)	(36, 4906814) (37, 4915463)	(38, 4923919)	(39, 4931388)	(40, 4938866)	(41, 4945334)	(42, 4951991)	(43, 4957602) (44, 4963569)	(45, 4968281)	(46, 4973662)	(47, 4977637)	(48, 4982518)	(49, 4985758)	(50, 4990210) (51, 4992959)	(52, 4997040)	(53, 4999261)	(54, 5003020)	(55, 5004559)	(56, 5008035)	(57, 5008850) (58, 5012077)	(59, 5012217)	(60, 5015225)	(61, 5014759)	(62, 5017571)	(63, 5016187)	(64, 5018824) (65, 5017072)	(66, 5019552)	(67, 5017281)	(68, 5019618)	(69, 5016419)	(70, 5018627)	(71, 5014421) (72, 5016511)	(73, 5011435)	(74, 5013418)	(75, 5007268)	(76, 5009152)	(77, 5002193)	(78, 5003986) (79, 4995514)	(80, 4997222)	(81, 4987503)	(82, 4989133)	(83, 4978171)	(84, 4979727)	(85, 4965650) (86, 4967138)	(87, 4952708)	(88, 4954131)	(89, 4939125)	(90, 4940488)	(91, 4924712)	(92, 4926020) (93, 4908548)	(94, 4909803)	(95, 4891270)	(96, 4892475)	(97, 4873458)	(98, 4874616)	(99, 4853840) (100, 4854953)	(101, 4832746)	(102, 4833818)	(103, 4810382)	(104, 4811413)	(105, 4786692)	(106, 4787686)(107, 4761933)	(108, 4762891)	(109, 4734973)	(110, 4735896)	(111, 4706728)	(112, 4707618)	(113, 4676039)(114, 4676898)	(115, 4643864)	(116, 4644693)	(117, 4609382)	(118, 4610181)	(119, 4572362)	(120, 4573134)(121, 4533281)	(122, 4534026)	(123, 4492432)	(124, 4493150)	(125, 4448227)	(126, 4448920)	(127, 4400654)(128, 4401322)	(129, 4348676)	(130, 4349319)	(131, 4291501)	(132, 4292121)	(133, 4230292)	(134, 4230888)(135, 4161322)	(136, 4161894)	(137, 4080227)	(138, 4080774)	(139, 3998171)	(140, 3998695)	(141, 3905546)(142, 3906047)	(143, 3799138)	(144, 3799614)	(145, 3673176)	(146, 3673626)	(147, 3513900)	(148, 3514320)(149, 3293119)	(150, 3293504)	(151, 2882971)	(152, 2883300)	
+
+LG
+(2, 1087664)	(3, 1631450)	(4, 1975736)	(5, 2219823)	(6, 2405408)	(7, 2551673)	(8, 2671606)  (9, 2770674)	(10, 2855579)	(11, 2927309)	(12, 2990849)	(13, 3045028)	(14, 3094436)	(15, 3136485) (16, 3176027)	(17, 3209279)	(18, 3241665)	(19, 3268328)	(20, 3295365)	(21, 3316783)	(22, 3339724) (23, 3357044)	(24, 3376784)	(25, 3390849)	(26, 3408045)	(27, 3419241)	(28, 3434382)	(29, 3443372) (30, 3456828)	(31, 3463120)	(32, 3475179)	(33, 3479855)	(34, 3490741)	(35, 3493697)	(36, 3503588) (37, 3504778)	(38, 3513818)	(39, 3513607)	(40, 3521911)	(41, 3520328)	(42, 3527989)	(43, 3524950) (44, 3532047)	(45, 3527655)	(46, 3534253)	(47, 3528555)	(48, 3534709)	(49, 3527932)	(50, 3533690) (51, 3525837)	(52, 3531239)	(53, 3522150)	(54, 3527228)	(55, 3517027)	(56, 3521812)	(57, 3510661) (58, 3515178)	(59, 3503145)	(60, 3507417)	(61, 3494378)	(62, 3498427)	(63, 3484133)	(64, 3487974) (65, 3471604)	(66, 3475252)	(67, 3457580)	(68, 3461049)	(69, 3442102)	(70, 3445404)	(71, 3425631) (72, 3428780)	(73, 3407034)	(74, 3410037)	(75, 3386144)	(76, 3389010)	(77, 3364110)	(78, 3366848) (79, 3340013)	(80, 3342630)	(81, 3313735)	(82, 3316237)	(83, 3284297)	(84, 3286690)	(85, 3252211) (86, 3254498)	(87, 3216276)	(88, 3218462)	(89, 3176117)	(90, 3178206)	(91, 3131052)	(92, 3133046) (93, 3077058)	(94, 3078956)	(95, 3013334)	(96, 3015137)	(97, 2939583)	(98, 2941288)	(99, 2849377) (100, 2850980)	(101, 2725271)	(102, 2726762)	(103, 2525187)	(104, 2526528)	(105, 2067356)	(106, 2068418)(107, 999240)	(108, 999737)
+
+发现HG亚群中，当proj为68时，分离得到的位点最多；在LG中，当proj为48时，分离得到的位点最多.
+因此，运行
+/public/lx_sky/ayu/resequencing/snp/stairway/easySFS/easySFS.py -i /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf -p pops.txt -a -f --proj 68,48
+
+/public/lx_sky/ayu/resequencing/snp/stairway/easySFS/easySFS.py -i /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf -p pops.txt -a -f --proj 40,46,48
+
+Unfolded SFS(祖先状态已知，即有外群);Folded SFS 与unfolded SFS相比，需要加上-fold 1，-anc 为参考基因组
+
+/public/lx_sky/ayu/resequencing/snp/stairway/output/fastsimcoal2/HG_MAFpop0.obs和/public/lx_sky/ayu/resequencing/snp/stairway/output/fastsimcoal2/LG_MAFpop0.obs分别用这两个文件的SFS数据，填到SFS中
+
+grep -v "#" /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf|wc -l得到5622373位点，填到L中
+
+mu: 8.21e-09和year_per_generation: 4  突变率和产生一代需要的时间
+
+java -cp stairway_plot_es Stairbuilder HG_fold.blueprint
+
+#
+dadi
+每个亚群个体数*2
+RHA1 35*2 =70
+RHA2 41*2 =82
+RLA 53*2 =106
+所以dadi_Run_3D_Set.py中的pts可以设置的稍微高一些，比如90,100,110
+conda activate py_36
+nohup python3 Run_dadi_3D_Set.py RHA1-RHA2-RLA.sfs &
+
+
+#LD衰减分析
+#安装软件
+## 下载
+git clone https://github.com/BGI-shenzhen/PopLDdecay.git
+## 安装
+cd PopLDdecay
+chmod 755 ./configure
+./configure
+make
+cd ./bin/
+./PopLDdecay
+
+#运行
+/public/lx_sky/ayu/resequencing/snp/software/PopLDdecay/bin/PopLDdecay -InVCF /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove3.vcf.recode.vcf -SubPop /public/lx_sky/ayu/resequencing/snp/LD/pop/pop.RHA1.txt -MaxDist 500 -OutStat pop.RHA1.stat
+
+/public/lx_sky/ayu/resequencing/snp/software/PopLDdecay/bin/PopLDdecay -InVCF /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove3.vcf.recode.vcf -SubPop /public/lx_sky/ayu/resequencing/snp/LD/pop/pop.RHA2.txt -MaxDist 500 -OutStat pop.RHA2.stat
+
+/public/lx_sky/ayu/resequencing/snp/software/PopLDdecay/bin/PopLDdecay -InVCF /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove3.vcf.recode.vcf -SubPop /public/lx_sky/ayu/resequencing/snp/LD/pop/pop.RLA.txt -MaxDist 500 -OutStat pop.RLA.stat
+
+#绘图（多个亚群）
+ls pop.*.stat.gz |awk -F"." '{ print $0"\t"$2 }' > ld_stat.list
+perl /public/lx_sky/ayu/resequencing/snp/software/PopLDdecay/bin/Plot_MultiPop.pl -inList ld_stat.list -output ld_stat.multi
+#查看衰减一半时的距离
+less -S pop.RHA1.stat|awk '$2>0.4'|tail
+
+
+#群体正选择分析
+计算Fst
+vcftools --vcf /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --fst-window-size 100000 --fst-window-step 10000 --weir-fst-pop /public/lx_sky/ayu/resequencing/snp/selection/group/HG.txt --weir-fst-pop /public/lx_sky/ayu/resequencing/snp/selection/group/LG.txt --out ./Fst.HG.LG
+
+#第二次群体选择分析
+vcftools --vcf /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --fst-window-size 100000 --fst-window-step 10000 --weir-fst-pop /public/lx_sky/ayu/resequencing/snp/selection/two_clade/ws1_vs_es/fst/pop_ws1.txt --weir-fst-pop /public/lx_sky/ayu/resequencing/snp/selection/two_clade/ws1_vs_es/fst/pop_es.txt --out ./Fst.WS1.ES
+vcftools --vcf /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --fst-window-size 100000 --fst-window-step 10000 --weir-fst-pop /public/lx_sky/ayu/resequencing/snp/selection/two_clade/ws2_vs_es/fst/pop_ws2.txt --weir-fst-pop /public/lx_sky/ayu/resequencing/snp/selection/two_clade/ws2_vs_es/fst/pop_es.txt --out ./Fst.WS2.ES
+
+#剔除小于100kb的contig，保留剩下contig的fst值
+tr -d '\r' < longthan100kb.txt > clean_longthan100kb.txt
+
+patterns=$(sed ':a;N;$!ba;s/\n/|/g' clean_longthan100kb.txt)
+
+awk -v pat="$patterns" 'BEGIN{IGNORECASE=1} $0 ~ pat' Fst.WS2.ES.windowed.weir.fst > Fst.WS2.ES.100kb.fst
+
+
+#xpclr重分析其中，群体A为reference，群体B为目标群体
+nohup xpclr --format vcf --input /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --samplesA pop_es.txt --samplesB pop_ws1.txt --chr Chr1 --maxsnps 5000 --size 100000 --step 10000 --out ./output_chr1.txt &
+nohup xpclr --format vcf --input /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --samplesA pop_es.txt --samplesB pop_ws1.txt --chr Chr2 --maxsnps 5000 --size 100000 --step 10000 --out ./output_chr2.txt &
+nohup xpclr --format vcf --input /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --samplesA pop_es.txt --samplesB pop_ws1.txt --chr Chr3 --maxsnps 5000 --size 100000 --step 10000 --out ./output_chr3.txt &
+nohup xpclr --format vcf --input /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --samplesA pop_es.txt --samplesB pop_ws1.txt --chr Chr4 --maxsnps 5000 --size 100000 --step 10000 --out ./output_chr4.txt &
+nohup xpclr --format vcf --input /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --samplesA pop_es.txt --samplesB pop_ws1.txt --chr Chr5 --maxsnps 5000 --size 100000 --step 10000 --out ./output_chr5.txt &
+nohup xpclr --format vcf --input /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --samplesA pop_es.txt --samplesB pop_ws1.txt --chr Chr6 --maxsnps 5000 --size 100000 --step 10000 --out ./output_chr6.txt &
+nohup xpclr --format vcf --input /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --samplesA pop_es.txt --samplesB pop_ws1.txt --chr Chr7 --maxsnps 5000 --size 100000 --step 10000 --out ./output_chr7.txt &
+nohup xpclr --format vcf --input /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --samplesA pop_es.txt --samplesB pop_ws1.txt --chr Chr8 --maxsnps 5000 --size 100000 --step 10000 --out ./output_chr8.txt &
+nohup xpclr --format vcf --input /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --samplesA pop_es.txt --samplesB pop_ws1.txt --chr Chr9 --maxsnps 5000 --size 100000 --step 10000 --out ./output_chr9.txt &
+nohup xpclr --format vcf --input /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --samplesA pop_es.txt --samplesB pop_ws1.txt --chr Chr10 --maxsnps 5000 --size 100000 --step 10000 --out ./output_chr10.txt &
+nohup xpclr --format vcf --input /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --samplesA pop_es.txt --samplesB pop_ws2.txt --chr Chr1 --maxsnps 5000 --size 100000 --step 10000 --out ./output_chr1.txt &
+nohup xpclr --format vcf --input /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --samplesA pop_es.txt --samplesB pop_ws2.txt --chr Chr2 --maxsnps 5000 --size 100000 --step 10000 --out ./output_chr2.txt &
+nohup xpclr --format vcf --input /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --samplesA pop_es.txt --samplesB pop_ws2.txt --chr Chr3 --maxsnps 5000 --size 100000 --step 10000 --out ./output_chr3.txt &
+nohup xpclr --format vcf --input /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --samplesA pop_es.txt --samplesB pop_ws2.txt --chr Chr4 --maxsnps 5000 --size 100000 --step 10000 --out ./output_chr4.txt &
+nohup xpclr --format vcf --input /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --samplesA pop_es.txt --samplesB pop_ws2.txt --chr Chr5 --maxsnps 5000 --size 100000 --step 10000 --out ./output_chr5.txt &
+nohup xpclr --format vcf --input /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --samplesA pop_es.txt --samplesB pop_ws2.txt --chr Chr6 --maxsnps 5000 --size 100000 --step 10000 --out ./output_chr6.txt &
+nohup xpclr --format vcf --input /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --samplesA pop_es.txt --samplesB pop_ws2.txt --chr Chr7 --maxsnps 5000 --size 100000 --step 10000 --out ./output_chr7.txt &
+nohup xpclr --format vcf --input /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --samplesA pop_es.txt --samplesB pop_ws2.txt --chr Chr8 --maxsnps 5000 --size 100000 --step 10000 --out ./output_chr8.txt &
+nohup xpclr --format vcf --input /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --samplesA pop_es.txt --samplesB pop_ws2.txt --chr Chr9 --maxsnps 5000 --size 100000 --step 10000 --out ./output_chr9.txt &
+nohup xpclr --format vcf --input /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --samplesA pop_es.txt --samplesB pop_ws2.txt --chr Chr10 --maxsnps 5000 --size 100000 --step 10000 --out ./output_chr10.txt &
+
+
+计算群体间的Fst值
+首先，使用for循环来计算一个文件夹中任意两个文件之间的Fst值
+for i in *.txt
+do
+    for j in *.txt
+    do
+        echo $i $j
+        vcftools --vcf /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --fst-window-size 100000 --fst-window-step 10000 --weir-fst-pop $i --weir-fst-pop $j --out ./Fst.$i.$j
+    done
+done
+
+然后，手动去除自身比对的Fst值
+批量将得到的结果输出到新的文件中
+for file in ./*.fst;  do
+awk '{print $5}' "$file" | paste -s -d '\t' >> output.txt
+done
+
+然后使用awk来计算每列的均值并输出到一个新文件中。
+# 计算每行的均值并输出到新文件
+awk '{
+    sum = 0;
+    for (i = 1; i <= NF; i++) {
+        sum += $i;
+    }
+    printf "%.2f\n", sum/NF;
+}' output.txt > row_mean_values.txt
+
+
+# 计算每列的均值并输出到新文件
+awk '
+{
+    for (i=1; i<=NF; i++) {
+        sum[i] += $i
+    }
+}
+END {
+    for (i=1; i<=NF; i++) {
+        printf "%.2f\t", sum[i]/NR
+    }
+    printf "\n"
+}' output.txt > mean_values.txt
+
+
+将当前文件夹中所有以.fst结尾的文件打印出来
+ls *.fst > filenames.txt
+
+
+#画图
+通过cmplot画，具体过程详见Cmplot.R包
+
+#install.packages("CMplot")
+
+library("CMplot")
+
+data <- read.table("Fst.WS1.ES.100kb.fst", header = T)
+
+Fst <-data.frame(ID = paste(data[,1], data[,2], sep=":"),
+                 chr = data[,1],
+                 pos = (data[,2]+data[,3])/2,
+                 val = data[,4]
+)
+
+Fst[Fst$val <0, 4] <- 0
+
+#cutoff <- quantile(Fst_combine$val,0.95)
+cutoff <- quantile(Fst_ws1_es$val,0.95)
+CMplot(Fst_combine,plot.type="m",LOG10=F,threshold=0.401,chr.den.col=NULL,file="pdf",dpi=300,
+       ,file.output=TRUE,verbose=TRUE)
+
+
+
+计算pi
+vcftools --vcf /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --window-pi 100000 --window-pi-step 100000 --keep /public/lx_sky/ayu/resequencing/snp/selection/group/BBL.txt --out ./BBL.txt
+vcftools --vcf /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --window-pi 100000 --window-pi-step 100000 --keep /public/lx_sky/ayu/resequencing/snp/selection/group/BLX.txt --out ./BLX.txt
+vcftools --vcf /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --window-pi 100000 --window-pi-step 100000 --keep /public/lx_sky/ayu/resequencing/snp/selection/group/BT.txt --out ./BT.txt
+vcftools --vcf /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --window-pi 100000 --window-pi-step 100000 --keep /public/lx_sky/ayu/resequencing/snp/selection/group/CNH.txt --out ./CNH.txt
+vcftools --vcf /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --window-pi 100000 --window-pi-step 100000 --keep /public/lx_sky/ayu/resequencing/snp/selection/group/DC.txt --out ./DC.txt
+vcftools --vcf /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --window-pi 100000 --window-pi-step 100000 --keep /public/lx_sky/ayu/resequencing/snp/selection/group/DF.txt --out ./DF.txt
+vcftools --vcf /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --window-pi 100000 --window-pi-step 100000 --keep /public/lx_sky/ayu/resequencing/snp/selection/group/DR.txt --out ./DR.txt
+vcftools --vcf /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --window-pi 100000 --window-pi-step 100000 --keep /public/lx_sky/ayu/resequencing/snp/selection/group/HY.txt --out ./HY.txt
+vcftools --vcf /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --window-pi 100000 --window-pi-step 100000 --keep /public/lx_sky/ayu/resequencing/snp/selection/group/KD.txt --out ./KD.txt
+vcftools --vcf /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --window-pi 100000 --window-pi-step 100000 --keep /public/lx_sky/ayu/resequencing/snp/selection/group/KRL.txt --out ./KRL.txt
+vcftools --vcf /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --window-pi 100000 --window-pi-step 100000 --keep /public/lx_sky/ayu/resequencing/snp/selection/group/LDS.txt --out ./LDS.txt
+vcftools --vcf /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --window-pi 100000 --window-pi-step 100000 --keep /public/lx_sky/ayu/resequencing/snp/selection/group/MLS.txt --out ./MLS.txt
+vcftools --vcf /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --window-pi 100000 --window-pi-step 100000 --keep /public/lx_sky/ayu/resequencing/snp/selection/group/NMX.txt --out ./NMX.txt
+vcftools --vcf /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --window-pi 100000 --window-pi-step 100000 --keep /public/lx_sky/ayu/resequencing/snp/selection/group/SDDZ.txt --out ./SDDZ.txt
+vcftools --vcf /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --window-pi 100000 --window-pi-step 100000 --keep /public/lx_sky/ayu/resequencing/snp/selection/group/SDSK.txt --out ./SDSK.txt
+vcftools --vcf /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --window-pi 100000 --window-pi-step 100000 --keep /public/lx_sky/ayu/resequencing/snp/selection/group/SJLC.txt --out ./SJLC.txt
+vcftools --vcf /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --window-pi 100000 --window-pi-step 100000 --keep /public/lx_sky/ayu/resequencing/snp/selection/group/SJLS.txt --out ./SJLS.txt
+vcftools --vcf /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --window-pi 100000 --window-pi-step 100000 --keep /public/lx_sky/ayu/resequencing/snp/selection/group/WC.txt --out ./WC.txt
+vcftools --vcf /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --window-pi 100000 --window-pi-step 100000 --keep /public/lx_sky/ayu/resequencing/snp/selection/group/XGLL.txt --out ./XGLL.txt
+vcftools --vcf /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --window-pi 100000 --window-pi-step 100000 --keep /public/lx_sky/ayu/resequencing/snp/selection/group/YDS.txt --out ./YDS.txt
+
+
+#XPCLR分析
+conda create -n xpclr -c bioconda xpclr
+
+conda activate xpclr
+#实例参数
+xpclr --format vcf --input /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --samplesA RLA.txt --samplesB RHA.txt --chr 1 --maxsnps 600 --size 1000 --step 1000 --out ./output_chr1.txt
+
+#运行参数
+nohup xpclr --format vcf --input /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --samplesA RLA.txt --samplesB RHA.txt --chr Chr1 --maxsnps 5000 --size 100000 --step 10000 --out ./output_chr1.txt &
+nohup xpclr --format vcf --input /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --samplesA RLA.txt --samplesB RHA.txt --chr Chr2 --maxsnps 5000 --size 100000 --step 10000 --out ./output_chr2.txt &
+nohup xpclr --format vcf --input /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --samplesA RLA.txt --samplesB RHA.txt --chr Chr3 --maxsnps 5000 --size 100000 --step 10000 --out ./output_chr3.txt &
+nohup xpclr --format vcf --input /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --samplesA RLA.txt --samplesB RHA.txt --chr Chr4 --maxsnps 5000 --size 100000 --step 10000 --out ./output_chr4.txt &
+nohup xpclr --format vcf --input /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --samplesA RLA.txt --samplesB RHA.txt --chr Chr5 --maxsnps 5000 --size 100000 --step 10000 --out ./output_chr5.txt &
+nohup xpclr --format vcf --input /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --samplesA RLA.txt --samplesB RHA.txt --chr Chr6 --maxsnps 5000 --size 100000 --step 10000 --out ./output_chr6.txt &
+nohup xpclr --format vcf --input /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --samplesA RLA.txt --samplesB RHA.txt --chr Chr7 --maxsnps 5000 --size 100000 --step 10000 --out ./output_chr7.txt &
+nohup xpclr --format vcf --input /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --samplesA RLA.txt --samplesB RHA.txt --chr Chr8 --maxsnps 5000 --size 100000 --step 10000 --out ./output_chr8.txt &
+nohup xpclr --format vcf --input /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --samplesA RLA.txt --samplesB RHA.txt --chr Chr9 --maxsnps 5000 --size 100000 --step 10000 --out ./output_chr9.txt &
+nohup xpclr --format vcf --input /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --samplesA RLA.txt --samplesB RHA.txt --chr Chr10 --maxsnps 5000 --size 100000 --step 10000 --out ./output_chr10.txt &
+
+
+#拆分不同居群的文件，并计算相应居群的等位基因频率。（用于genetic offset分析）
+bcftools view -S BBL.txt /public/lx_sky/ayu/RDA/SNPs.filtered.remove3.vcf.recode.vcf -o BBL.vcf
+vcftools --vcf BBL.vcf --freq --out BBL
+bcftools view -S BLX.txt /public/lx_sky/ayu/RDA/SNPs.filtered.remove3.vcf.recode.vcf -o BLX.vcf
+vcftools --vcf BLX.vcf --freq --out BLX
+bcftools view -S BT.txt /public/lx_sky/ayu/RDA/SNPs.filtered.remove3.vcf.recode.vcf -o BT.vcf
+vcftools --vcf BT.vcf --freq --out BT
+bcftools view -S CNH.txt /public/lx_sky/ayu/RDA/SNPs.filtered.remove3.vcf.recode.vcf -o CNH.vcf
+vcftools --vcf CNH.vcf --freq --out CNH
+bcftools view -S DC.txt /public/lx_sky/ayu/RDA/SNPs.filtered.remove3.vcf.recode.vcf -o DC.vcf
+vcftools --vcf DC.vcf --freq --out DC
+bcftools view -S DF.txt /public/lx_sky/ayu/RDA/SNPs.filtered.remove3.vcf.recode.vcf -o DF.vcf
+vcftools --vcf DF.vcf --freq --out DF
+bcftools view -S DR.txt /public/lx_sky/ayu/RDA/SNPs.filtered.remove3.vcf.recode.vcf -o DR.vcf
+vcftools --vcf DR.vcf --freq --out DR
+bcftools view -S HY.txt /public/lx_sky/ayu/RDA/SNPs.filtered.remove3.vcf.recode.vcf -o HY.vcf
+vcftools --vcf HY.vcf --freq --out HY
+bcftools view -S KD.txt /public/lx_sky/ayu/RDA/SNPs.filtered.remove3.vcf.recode.vcf -o KD.vcf
+vcftools --vcf KD.vcf --freq --out KD
+bcftools view -S KRL.txt /public/lx_sky/ayu/RDA/SNPs.filtered.remove3.vcf.recode.vcf -o KRL.vcf
+vcftools --vcf KRL.vcf --freq --out KRL
+bcftools view -S LDS.txt /public/lx_sky/ayu/RDA/SNPs.filtered.remove3.vcf.recode.vcf -o LDS.vcf
+vcftools --vcf LDS.vcf --freq --out LDS
+bcftools view -S MLS.txt /public/lx_sky/ayu/RDA/SNPs.filtered.remove3.vcf.recode.vcf -o MLS.vcf
+vcftools --vcf MLS.vcf --freq --out MLS
+bcftools view -S NMX.txt /public/lx_sky/ayu/RDA/SNPs.filtered.remove3.vcf.recode.vcf -o NMX.vcf
+vcftools --vcf NMX.vcf --freq --out NMX
+bcftools view -S SDDZ.txt /public/lx_sky/ayu/RDA/SNPs.filtered.remove3.vcf.recode.vcf -o SDDZ.vcf
+vcftools --vcf SDDZ.vcf --freq --out SDDZ
+bcftools view -S SDSK.txt /public/lx_sky/ayu/RDA/SNPs.filtered.remove3.vcf.recode.vcf -o SDSK.vcf
+vcftools --vcf SDSK.vcf --freq --out SDSK
+bcftools view -S SJLC.txt /public/lx_sky/ayu/RDA/SNPs.filtered.remove3.vcf.recode.vcf -o SJLC.vcf
+vcftools --vcf SJLC.vcf --freq --out SJLC
+bcftools view -S SJLS.txt /public/lx_sky/ayu/RDA/SNPs.filtered.remove3.vcf.recode.vcf -o SJLS.vcf
+vcftools --vcf SJLS.vcf --freq --out SJLS
+bcftools view -S WC.txt /public/lx_sky/ayu/RDA/SNPs.filtered.remove3.vcf.recode.vcf -o WC.vcf
+vcftools --vcf WC.vcf --freq --out WC
+bcftools view -S XGLL.txt /public/lx_sky/ayu/RDA/SNPs.filtered.remove3.vcf.recode.vcf -o XGLL.vcf
+vcftools --vcf XGLL.vcf --freq --out XGLL
+bcftools view -S YDS.txt /public/lx_sky/ayu/RDA/SNPs.filtered.remove3.vcf.recode.vcf -o YDS.vcf
+vcftools --vcf YDS.vcf --freq --out YDS
+
+
+#treemix进行基因流分析
+conda install treemix
+
+首先，删除VCF中有缺失的数据
+###过滤缺失数据
+vcftools --vcf /public/lx_sky/ayu/resequencing/snp/SNPs.filtered.remove2.vcf.recode.vcf --max-missing 1 --recode --stdout > SNPs_no_missing.vcf
+### 根据LD来过滤连锁的SNP
+plink --vcf SNPs_no_missing.vcf --indep-pairwise 50 10 0.2 --out tmp.ld --allow-extra-chr --set-missing-var-ids @:# --keep-allele-order
+
+plink --vcf SNPs_no_missing.vcf --extract tmp.ld.prune.in --freq --missing --within new_pop.cluster.txt --out input --allow-extra-chr --set-missing-var-ids @:# --keep-allele-order
+
+#压缩频率文件，使用treemix里面的脚本，将freq频率文件转成treemix的输入文件
+gzip input.frq.strat
+
+python activate py27
+
+#压缩频率文件，使用treemix里面的脚本，将freq频率文件转成treemix的输入文件：
+python /public/lx_sky/ayu/resequencing/snp/tree_mix/treemix-1.13/plink2treemix.py input.frq.strat.gz input_treemix.frq.gz
+
+#进行treemix基因流分析,假设群体间有0-2次基因流的发生，分别运行：
+for i in {0..2}
+do
+        treemix -i input_treemix.frq.gz -m $i -o out.${i} -root SJLS -bootstrap -k 200 > treemix_${i}_log &
+done
+
+#这个是为了估算最佳m值
+for i in {0..10}
+    do
+    for j in {1..10}
+        do
+        treemix -i input_treemix.frq.gz -root SJLS -k 500 -m ${i} -bootstrap -o out.${i}_bootstrap_${j}
+    done
+done
+
+#-root 指定外群（outgroup）
+#-k 以滑动窗口的方式选择SNP位点构建树
+#-m 指定预估可能有几次基因流事件。比如根据经验推测可能有两次基因流事件，则-m参数设置为2（{0..15}执行-m等于0-15）
+#-g 指定先验进化树
+#-bootstrap 进行bootstrap replicate
+#-noss 关闭样本数量矫正
+
+
+#LEA进行基因-环境关联分析
+plink --vcf SNPs.filtered.remove2.vcf.recode.vcf --allow-extra-chr --recode12 --out .hic.id --autosome-num 27
+
+#lfmm由于数据量太大，无法在网页上用R运行因此可挂在后台运行，具体方法参考https://blog.csdn.net/zsbo2015/article/details/111477257
+#可适当减少SNP的数量
+vcftools --vcf SNPs.filtered.remove2.vcf.recode.vcf --maf 0.1 --recode --recode-INFO-all --out SNPs.filtered.remove3.vcf
+
+
+#dadi分析
+mkdir output && cp RHA1*.txt output && python3 Summarize_Outputs.py /public/lx_sky/ayu/resequencing/snp/stairway/output/dadi/dadi_yang/output/
+
+python3 Make_Plots.py RHA1-RHA2-RLA.sfs
+
+Results_Summary_Short.txt中找模型AIC值最低的即为最佳模型
+
+
+
+#计算sfs
+#使用过滤LD的snp算
+/public/lx_sky/ayu/resequencing/snp/stairway/easySFS/easySFS.py -i /public/lx_sky/ayu/resequencing/snp/population_structure/all.LDfilter.vcf -p pops.txt -a -f --preview
+Processing 3 populations - ['WS2', 'WS1', 'ES']
+
+
+WS2
+(2, 265900)	(3, 398848)	(4, 483464)	(5, 543903)	(6, 590013)	(7, 626662)	(8, 656705)	(9, 681780)	(10, 703169)	(11, 721497)	(12, 737559)	(13, 751544)	(14, 764056)	(15, 775013)	(16, 785029)	(17, 793772)	(18, 801966)	(19, 809055)	(20, 815878)	(21, 821662)	(22, 827429)	(23, 832113)	(24, 837049)	(25, 840806)	(26, 845077)	(27, 847965)	(28, 851697)	(29, 853945)	(30, 857232)	(31, 858843)	(32, 861760)	(33, 862604)	(34, 865209)	(35, 865209)	(36, 867549)	(37, 866886)	(38, 868999)	(39, 867731)	(40, 869647)	(41, 867454)	(42, 869198)	(43, 866042)	(44, 867635)	(45, 863661)	(46, 865121)	(47, 860105)	(48, 861446)	(49, 855249)	(50, 856483)	(51, 849054)	(52, 850191)	(53, 841095)	(54, 842143)	(55, 829988)	(56, 830951)	(57, 818838)	(58, 819727)	(59, 805650)	(60, 806470)	(61, 790467)	(62, 791224)	(63, 771561)	(64, 772256)	(65, 746482)	(66, 747115)	(67, 710688)	(68, 711258)	(69, 641185)	(70, 641670)	
+
+WS1
+(2, 229763)	(3, 344642)	(4, 419676)	(5, 474767)	(6, 517888)	(7, 552945)	(8, 582296)	(9, 607252)	(10, 628908)	(11, 647697)	(12, 664447)	(13, 679039)	(14, 692415)	(15, 703281)	(16, 714204)	(17, 723159)	(18, 732256)	(19, 739441)	(20, 747138)	(21, 753084)	(22, 759686)	(23, 764466)	(24, 770195)	(25, 774122)	(26, 779143)	(27, 782279)	(28, 786720)	(29, 789107)	(30, 793065)	(31, 794741)	(32, 798294)	(33, 799362)	(34, 802572)	(35, 803265)	(36, 806181)	(37, 806390)	(38, 809054)	(39, 808764)	(40, 811209)	(41, 810454)	(42, 812708)	(43, 811405)	(44, 813490)	(45, 811717)	(46, 813653)	(47, 811335)	(48, 813138)	(49, 810462)	(50, 812147)	(51, 809030)	(52, 810609)	(53, 806977)	(54, 808460)	(55, 804341)	(56, 805736)	(57, 800916)	(58, 802232)	(59, 797146)	(60, 798388)	(61, 792289)	(62, 793464)	(63, 786780)	(64, 787893)	(65, 780344)	(66, 781399)	(67, 772737)	(68, 773737)	(69, 763679)	(70, 764626)	(71, 752520)	(72, 753416)	(73, 738847)	(74, 739694)	(75, 721313)	(76, 722111)	(77, 698276)	(78, 699020)	(79, 663576)	(80, 664259)	(81, 593538)	(82, 594128)	
+
+ES
+(2, 241213)	(3, 361813)	(4, 440051)	(5, 497048)	(6, 541345)	(7, 576981)	(8, 606585)	(9, 631427)	(10, 652823)	(11, 671146)	(12, 687344)	(13, 701358)	(14, 714011)	(15, 724993)	(16, 735115)	(17, 743888)	(18, 752140)	(19, 759218)	(20, 766054)	(21, 771756)	(22, 777498)	(23, 782185)	(24, 787067)	(25, 790898)	(26, 795094)	(27, 798141)	(28, 801781)	(29, 804220)	(30, 807405)	(31, 809294)	(32, 812103)	(33, 813451)	(34, 815944)	(35, 816892)	(36, 819120)	(37, 819630)	(38, 821633)	(39, 821766)	(40, 823576)	(41, 823406)	(42, 825049)	(43, 824467)	(44, 825965)	(45, 825015)	(46, 826387)	(47, 825291)	(48, 826551)	(49, 825086)	(50, 826247)	(51, 824514)	(52, 825588)	(53, 823540)	(54, 824535)	(55, 822206)	(56, 823131)	(57, 820608)	(58, 821469)	(59, 818711)	(60, 819515)	(61, 816478)	(62, 817231)	(63, 813780)	(64, 814486)	(65, 810781)	(66, 811444)	(67, 807302)	(68, 807925)	(69, 803557)	(70, 804144)	(71, 799655)	(72, 800209)	(73, 795229)	(74, 795751)	(75, 790348)	(76, 790842)	(77, 785012)	(78, 785479)	(79, 779182)	(80, 779624)	(81, 772819)	(82, 773238)	(83, 765823)	(84, 766220)	(85, 758235)	(86, 758611)	(87, 749630)	(88, 749986)	(89, 740014)	(90, 740350)	(91, 729383)	(92, 729702)	(93, 716282)	(94, 716583)	(95, 700919)	(96, 701202)	(97, 682949)	(98, 683214)	(99, 659673)	(100, 659920)	(101, 626274)	(102, 626500)	(103, 567534)	(104, 567730)	(105, 399695)	(106, 399827)	
+
+发现WS2亚群中，当proj为40时，分离得到的位点最多；在WS1中，当proj为46时，分离得到的位点最多;在ES中，当proj为48时，分离得到的位点最多.
+
+因此，运行
+/public/lx_sky/ayu/resequencing/snp/stairway/easySFS/easySFS.py -i /public/lx_sky/ayu/resequencing/snp/population_structure/all.LDfilter.vcf -p pops.txt -a -f --proj 40,46,48
+
+#
+dadi_Run_3D_Set.py中的pts可以设置的稍微高一些，比如50,60,70
+conda activate py_36
+nohup python3 Run_dadi_3D_Set.py WS2-WS1-ES.sfs &
+
+
+mkdir output && cp RHA1*.txt output && python3 Summarize_Outputs.py /public/lx_sky/ayu/resequencing/snp/stairway/output/dadi/dadi_chongxin/sfs/dadi/output/
+
+
+awk 'NR==2{for(i=1;i<=NF;i++) sum+=$i} END{print sum}' /public/lx_sky/ayu/resequencing/snp/stairway/output/dadi/dadi_chongxin/sfs/dadi/WS2-WS1-ES.sfs  计算#过滤后的snp数为sfs文件的第二行所有的值相加 （和过滤LD的值相近）
+
+
+
+Unfolded SFS(祖先状态已知，即有外群);Folded SFS 与unfolded SFS相比，需要加上-fold 1，-anc 为参考基因组
+
+
+
+
+
+
+
+
+
+
+

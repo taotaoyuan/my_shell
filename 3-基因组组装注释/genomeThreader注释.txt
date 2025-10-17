@@ -1,0 +1,10 @@
+##https://www.genomedb.org.cn/taxon/homosearch这个网站选择近缘物种
+##gth（genomethreader）获取同源蛋白的gff3{跑之前把pep中的*和.删除} 
+##处理gff给evm整合 (修改脚本中lib的路径"/home/lx_sky6/software/miniconda3/envs/py_36/lib/")
+cd /home/lx_sky6/yt/0720_GJ_genome/10-evm2/1-gth
+##export PATH=/home/lx_sky6/software/miniconda3/bin:$PATH
+export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/gth/bin:$PATH
+ln -s /home/lx_sky6/yt/0720_DDM_genome/genome.Androsace_tapete.fa.new.masked ./genome.masked
+
+gth -genomic ./genome.masked -protein 4s.pep.fa -intermediate -gff3out > protein_alignments.gff3
+/home/lx_sky6/yt/soft/EVidenceModeler/EvmUtils/misc/genomeThreader_to_evm_gff3.pl  protein_alignments.gff3 >gth2evm.gff3

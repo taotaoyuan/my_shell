@@ -1,0 +1,799 @@
+##重测序
+************************************I********SNP calling***************************(2-121行)
+#step1 下载测试数据
+mkdir data && cd data
+wget http://bioinfo.mpipz.mpg.de/shoremap/data/software/BC.fg.reads1.fq.gz
+wget http://bioinfo.mpipz.mpg.de/shoremap/data/software/BC.fg.reads2.fq.gz
+wget http://bioinfo.mpipz.mpg.de/shoremap/data/software/BC.bg.reads1.fq.gz
+wget http://bioinfo.mpipz.mpg.de/shoremap/data/software/BC.bg.reads2.fq.gz
+
+cd ..
+mkdir reference && cd reference
+wget -c https://www.arabidopsis.org/download_files/Genes/TAIR10_genome_release/TAIR10_chromosome_files/TAIR10_chr_all.fas
+wget -c https://www.arabidopsis.org/download_files/Genes/TAIR10_genome_release/TAIR10_gff3/TAIR10_GFF3_genes.gff
+
+#step1 构建索引
+ln -s /home/lx_sky6/yt/database/TAIR10/TAIR10_GFF3_genes.gff ./genome.gff3
+ln -s /home/lx_sky6/yt/database/TAIR10/TAIR10_chr_all.fas genome.fasta
+
+/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools faidx genome.fasta
+bwa index genome.fasta
+java -jar /home/lx_sky6/yt/soft/picard.jar  CreateSequenceDictionary R=genome.fasta
+hisat2-build genome.fasta genome.fasta
+
+#step2 比对
+```批量
+ls *.R1.* >R1
+ls *.R2.* >R2
+less R1 |sed 's/.R.*//g' >sample.list1
+paste sample.list1 R1 R2 >sample.list
+```
+
+
+##read比对并排序
+bwa mem -t 16 -R '@RG\tID:S1\tSM:S1\tPL:illumina' /home/lx_sky6/yt/Resequencing/genome.fasta /home/lx_sky6/yt/Resequencing/data/BCbg.reads1.fq.gz /home/lx_sky6/yt/Resequencing/data/BCbg.reads2.fq.gz  2>BCbg.bwa.log | /home/lx_sky6/software/miniconda3/envs/yt/bin/samtools   sort -@ 16 -m 8G -o BCbg.sort.bam -
+
+##去除重复
+java -Xmx4g -XX:ParallelGCThreads=4  -jar  /home/lx_sky6/yt/soft/picard.jar MarkDuplicates I=BCbg.sort.bam  O=BCbg.sort.markdup.bam  CREATE_INDEX=true REMOVE_DUPLICATES=true  M=BCbg.marked_dup_metrics.txt
+## 比对率统计
+/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools flagstat  BCbg.sort.bam > BCbg.sort.bam.flagstat
+## 覆盖度统计
+/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools coverage  BCbg.sort.bam > BCbg.sort.bam.coverage
+
+##BCfg
+bwa mem -t 16 -R '@RG\tID:S1\tSM:S1\tPL:illumina' /home/lx_sky6/yt/Resequencing/genome.fasta /home/lx_sky6/yt/Resequencing/data/BCfg.reads1.fq.gz /home/lx_sky6/yt/Resequencing/data/BCfg.reads2.fq.gz  2>BCfg.bwa.log | /home/lx_sky6/software/miniconda3/envs/yt/bin/samtools  sort -@ 16 -m 8G -o BCfg.sort.bam -
+
+java -Xmx4g -XX:ParallelGCThreads=4  -jar  /home/lx_sky6/yt/soft/picard.jar MarkDuplicates I=BCfg.sort.bam  O=BCfg.sort.markdup.bam  CREATE_INDEX=true REMOVE_DUPLICATES=true  M=BCfg.marked_dup_metrics.txt
+
+##最新版的samtools
+/home/lx_sky6/yt/soft/miniconda3/bin/samtools flagstat  Bfbg.sort.bam > BCfg.sort.bam.flagstat
+
+/home/lx_sky6/yt/soft/miniconda3/bin/samtools depth  Bfbg.sort.bam > BCfg.sort.bam.coverage
+
+#总碱基数
+wc -l sample.coverage.txt
+
+#覆盖到的位点数
+awk -F "\t" 'BEGAIN{a=0}{$3>0(a++)}END{print a}' sample.coverage.txt
+
+#覆盖到的位点平均测序深度
+awk -F "\t" 'BEGAIN{a=0, b=0}{$3>0(a++;b+=$3)}END{print b/a}' sample.coverage.txt
+##a用于统计测到的位点，b用于统计测到的位点深度
+
+##某条染色体（如chr1）测到的位点的平均测序深度
+awk -F "\t" 'BEGAIN{a=0, b=0}{$3>0 && $1~/chr1$/ (a++;b+=$3)}END{print b/a}' sample.coverage.txt
+
+
+
+awk '
+BEGIN {RS=">"; FS="\n"; ORS=""}  # 设置记录分隔符为">"
+{
+    if (NF < 2) next  # 跳过空记录
+    header = $1
+    seq = ""
+    # 合并多行序列
+    for (i=2; i<=NF; i++) {
+        seq = seq $i
+    }
+    # 检查是否以ATG开头
+    if (substr(seq,1,3) == "M") {
+        print ">" header "\n" seq "\n"
+    }
+}
+' input.fasta > output.fasta
+
+
+##step3二代测序数据变异检测(文件准备：基因组文件：genome.fasta 比对结果文件：S1.sort.markdup.bam)
+##方法1和2选一个
+
+##********方法1********** 适合样品较少，基因组小的情况*********
+###sample文件
+```
+S1      ../02.mapping/S1.sort.markdup.bam
+S2      ../02.mapping/S2.sort.markdup.bam
+```
+
+mkdir 2-SNP_indel_gatk && cd 2-SNP_indel_gatk
+
+##*1. 创建tmp/
+mkdir tmp/
+##*2. HaplotypeCaller变异检测
+mkdir S1
+gatk --java-options "-Xmx10g -Djava.io.tmpdir=./tmp" HaplotypeCaller -R ../01.ref/genome.fasta  -I ../02.mapping/S1.sort.markdup.bam -L chr1  -ERC GVCF -O S1/S1.chr1.g.vcf.gz 1>S1/S1.chr1.HC.log   2>&1
+gatk --java-options "-Xmx10g -Djava.io.tmpdir=./tmp" HaplotypeCaller -R ../01.ref/genome.fasta  -I ../02.mapping/S1.sort.markdup.bam -L chr2  -ERC GVCF -O S1/S1.chr2.g.vcf.gz 1>S1/S1.chr2.HC.log   2>&1
+
+mkdir S2
+gatk --java-options "-Xmx10g -Djava.io.tmpdir=./tmp" HaplotypeCaller -R ../01.ref/genome.fasta  -I ../02.mapping/S2.sort.markdup.bam -L chr1  -ERC GVCF -O S2/S2.chr1.g.vcf.gz 1>S2/S2.chr1.HC.log   2>&1
+gatk --java-options "-Xmx10g -Djava.io.tmpdir=./tmp" HaplotypeCaller -R ../01.ref/genome.fasta  -I ../02.mapping/S2.sort.markdup.bam -L chr2  -ERC GVCF -O S2/S2.chr2.g.vcf.gz 1>S2/S2.chr2.HC.log   2>&1
+
+##*3. 多样本 gvcf 变异检测
+使用 CombineGVCF合并多样本gvcf，适合样品较少的情况
+## 生成chr1染色体gvcf文件列表
+ls ./*/*.chr1.g.vcf.gz >gvcf.chr1.list
+ls ./*/*.chr2.g.vcf.gz > gvcf.chr2.list
+
+## combine GVCF
+gatk --java-options "-Xmx10g -Djava.io.tmpdir=./tmp" CombineGVCFs -R ../01.ref/genome.fasta -V gvcf.chr1.list -O chr1.g.vcf.gz 1>chr1.CombineGVCFs.log 2>&1
+gatk --java-options "-Xmx10g -Djava.io.tmpdir=./tmp" CombineGVCFs -R ../01.ref/genome.fasta -V gvcf.chr2.list -O chr2.g.vcf.gz 1>chr2.CombineGVCFs.log 2>&1
+
+## 变异检测
+ gatk  --java-options "-Xmx10g -Djava.io.tmpdir=./tmp" GenotypeGVCFs -R ../01.ref/genome.fasta -V chr1.g.vcf.gz  -O chr1.raw.vcf.gz 1>chr1.GenotypeGVCFs.log 2>&1
+ gatk  --java-options "-Xmx10g -Djava.io.tmpdir=./tmp" GenotypeGVCFs -R ../01.ref/genome.fasta -V chr2.g.vcf.gz  -O chr2.raw.vcf.gz 1>chr2.GenotypeGVCFs.log 2>&1
+
+##********方法2********** 构建 GenomicsDB，适合样品较多的情况*********
+
+##生成chr1染色体map文件
+ls ./*/*.chr1.g.vcf.gz | awk -F"/" '{print $2"\t"$0}' > gvcf.chr1.map
+ls ./*/*.chr2.g.vcf.gz | awk -F"/" '{print $2"\t"$0}' > gvcf.chr2.map
+
+##生成chr1染色体的genomeDB
+gatk  --java-options "-Xmx10g -Djava.io.tmpdir=./tmp  -DGATK_STACKTRACE_ON_USER_EXCEPTION=true"  GenomicsDBImport  --sample-name-map gvcf.chr1.map  --genomicsdb-workspace-path genomeDB.chr1 -L chr1  --reader-threads 8 --batch-size 50  --tmp-dir ./tmp 1>chr1.GenomicsDBImport.log 2>&1
+
+gatk  --java-options "-Xmx10g -Djava.io.tmpdir=./tmp  -DGATK_STACKTRACE_ON_USER_EXCEPTION=true"  GenomicsDBImport  --sample-name-map gvcf.chr2.map  --genomicsdb-workspace-path genomeDB.chr2 -L chr2  --reader-threads 8 --batch-size 50  --tmp-dir ./tmp 1>chr2.GenomicsDBImport.log 2>&1
+
+## 群体变异检测
+ gatk --java-options "-Xmx10g -Djava.io.tmpdir=./tmp" GenotypeGVCFs  -R ../01.ref/genome.fasta -V gendb://genomeDB.chr1 -O chr1.raw.vcf.gz 1>chr1.GenotypeGVCFs.log 2>&1
+gatk --java-options "-Xmx10g -Djava.io.tmpdir=./tmp" GenotypeGVCFs  -R ../01.ref/genome.fasta -V gendb://genomeDB.chr2 -O chr2.raw.vcf.gz 1>chr2.GenotypeGVCFs.log 2>&1
+
+##step4 分染色体 vcf 文件合并成全基因组 vcf 文件
+## 生成vcf列表文件
+awk '{print $1".raw.vcf.gz"}' chr.list > raw_vcf.list
+gatk --java-options "-Xmx10g -Djava.io.tmpdir=./tmp" MergeVcfs -I raw_vcf.list -O all.merge_raw.vcf
+
+##step5 分别提取 SNP 和 INDEL 并过滤
+### 1.0 提取SNP
+gatk --java-options "-Xmx10g -Djava.io.tmpdir=./tmp" SelectVariants -R ../01.ref/genome.fasta -V all.merge_raw.vcf --select-type SNP -O all.raw.snp.vcf
+
+### 过滤SNP（Filter列加标记）
+gatk --java-options "-Xmx10g -Djava.io.tmpdir=./tmp" VariantFiltration -R ../01.ref/genome.fasta -V all.raw.snp.vcf --filter-expression "QD < 2.0 || MQ < 40.0 || FS > 60.0 || SOR > 3.0 || MQRankSum < -12.5 || ReadPosRankSum < -8.0"  --filter-name 'SNP_filter' -O all.filter.snp.vcf
+
+### 提取过滤好的SNP
+gatk --java-options "-Xmx10g -Djava.io.tmpdir=./tmp" SelectVariants -R ../01.ref/genome.fasta -V all.filter.snp.vcf --exclude-filtered -O all.filtered.snp.vcf
+
+
+### 2.0 提取INDEL
+gatk --java-options "-Xmx10g -Djava.io.tmpdir=./tmp" SelectVariants -R ../01.ref/genome.fasta -V all.merge_raw.vcf --select-type INDEL -O all.raw.indel.vcf
+
+### 过滤INDEL（Filter列加标记）
+gatk --java-options "-Xmx10g -Djava.io.tmpdir=./tmp" VariantFiltration -R ../01.ref/genome.fasta -V all.raw.indel.vcf --filter-expression "QD < 2.0 || FS > 200.0 || SOR > 10.0 || MQRankSum < -12.5 || ReadPosRankSum < -8.0" --filter-name 'INDEL_filter' -O all.filter.indel.vcf
+
+### 提取过滤好的INDEL
+gatk --java-options "-Xmx4g -Djava.io.tmpdir=./tmp" SelectVariants -R ../01.ref/genome.fasta -V all.filter.indel.vcf --exclude-filtered -O all.filtered.indel.vcf
+
+
+
+
+************************************II***************SNP annotation***************************（127-263行）
+##all.filtered.snp.vcf 上一步生成的snp文件
+##genome.fasta
+##genome.gff3(gff前面chr没有数字chr1和chr2:找到AT2G开始的地方（vim输入/ID=CDS:AT2G）, awk -F "\t" -v OFS="\t" '{if (NR<72669 && $1 !~ /^#/){$1="chr1"} else if (NR>=72669){$1="chr2"}; print $0}' ../data/genome.gff3  >genome.gff3);开头必须有##gff-version 3.
+##genome.gtf (没有的话可以gff3转gtf)
+## ANNOVAR gtfToGenePred 和gff3ToGenePred 软件
+
+### 1.1 annovar注释snp和indel
+mkdir 01.annovar && cd 01.annovar
+
+## step1 准备基因组文件构建数据库
+ln -s ../data/genome.gtf
+ln -s ../data/genome.fasta
+
+##转gtf成refGene格式
+gtfToGenePred  -genePredExt genome.gtf genome_refGene.txt
+
+##如果提供的为gff文件，使用下面命令
+#gff3ToGenePred  genome.gff3  genome_gff3_refGene.txt
+
+# 提取序列文件
+/home/lx_sky6/yt/soft/annovar/retrieve_seq_from_fasta.pl --format refGene --seqfile genome.fasta genome_refGene.txt --out genome_refGeneMrna.fa
+#/home/lx_sky6/yt/soft/annovar/retrieve_seq_from_fasta.pl --format refGene --seqfile genome.fasta genome_gff3_refGene.txt --out genome_gff3_refGeneMrna.fa
+
+## step2 snp注释
+ln -s  ../data/all.filtered.snp.vcf
+
+## 生成表格格式输入文件
+/home/lx_sky6/yt/soft/annovar/convert2annovar.pl -format vcf4 -allsample -withfreq  all.filtered.snp.vcf  >all.snp.vcf.annovar.input
+
+## 进行变异注释 如果需要所有信息，添加-separate
+/home/lx_sky6/yt/soft/annovar/annotate_variation.pl -geneanno --neargene 2000 -buildver genome -dbtype refGene -outfile all.anno -exonsort all.snp.vcf.annovar.input ./
+## 输出文件为：
+# all.anno.exonic_variant_function ##编码区cds上的变异(vim命令行中输入:set list可以查看分隔符分隔)
+# all.anno.variant_function
+
+##统计每个区域的数量
+less -NS all.anno.variant_function|cut -f 1|sort |uniq -c
+ 10296 downstream
+  18947 exonic
+     13 exonic;splicing
+  47845 intergenic
+  16073 intronic
+   1558 ncRNA_exonic
+      3 ncRNA_exonic;splicing
+    185 ncRNA_intronic
+     66 splicing
+  14115 upstream
+  12647 upstream;downstream
+   5625 UTR3
+   4169 UTR5
+     41 UTR5;UTR3
+ 
+## step3 indel注释
+ln -s ../../Part1.variant_calling/03.SNP_indel_gatk_yt/all.filtered.indel.vcf .
+
+## 生成表格格式输入文件
+/home/lx_sky6/yt/soft/annovar/convert2annovar.pl -format vcf4 -allsample -withfreq  all.filtered.indel.vcf  >all.indel.vcf.annovar.input
+
+## 进行变异注释 如果需要所有信息，添加-separate
+/home/lx_sky6/yt/soft/annovar/annotate_variation.pl -geneanno --neargene 2000 -buildver genome -dbtype refGene -outfile all.anno.indel -exonsort all.indel.vcf.annovar.input ./
+
+## 输出文件为：
+# all.anno.indel.exonic_variant_function ##编码区cds上的变异(vim命令行中输入:set list可以查看分隔符分隔)
+# all.anno.indel.variant_function
+
+##统计每个区域的数量
+less -NS all.anno.indel.variant_function|cut -f 1|sort |uniq -c
+   2175 downstream
+    951 exonic
+      2 exonic;splicing
+   5289 intergenic
+   5000 intronic
+    345 ncRNA_exonic
+     43 ncRNA_intronic
+      1 ncRNA_splicing
+      1 ncRNA_UTR5
+     48 splicing
+   3542 upstream
+   3947 upstream;downstream
+   2021 UTR3
+   1719 UTR5
+     18 UTR5;UTR3
+
+
+
+
+
+### 1.2 SnpEff 注释 SNP 和 INDEL
+##wget http://sourceforge.net/projects/snpeff/files/snpEff_latest_core.zip
+
+
+mkdir 02.snpeff && cd 02.snpeff
+## 创建数据库目录并拷贝config文件
+mkdir ./data/
+cp /home/lx_sky6/yt/soft/snpEff/snpEff.config ./snpEff_yt.config  ##(版本对应)
+##snpEff.config在哪里就会把数据库下载到哪里
+
+## 查看已有库
+ java -jar /home/lx_sky6/yt/soft/snpEff/snpEff.jar databases |less
+ 
+ 
+ 
+##由于我们不是模式物种，需要自己创建
+## 第一步，构建数据库
+## 编辑config文件 ##Ath10M为数据库的名字 
+echo "# my own genome, version Ath10M
+Ath10M.genome : Ath10M
+" >> snpEff.config
+## 构建数据库
+
+mkdir ./data/Ath10M ##Ath10M为数据库名字
+cp ../data/genome.fasta ./data/Ath10M/sequences.fa
+cp ../data/genome.gtf ./data/Ath10M/genes.gtf
+java  -jar /home/lx_sky6/yt/soft/snpEff/snpEff.jar  build -c ./snpEff_yt.config  -gtf22 -v Ath10M
+##生成snpEffectPredictor.bin文件
+
+##第二步，进行注释
+java -jar /home/lx_sky6/yt/soft/snpEff/snpEff.jar -c ./snpEff_yt.config -ud 2000 -csvStats test.csv  -htmlStats test.html -o vcf Ath10M ../data/all.filtered.snp.vcf > all.filtered.snp.ann.vcf
+##-ud 上下游的范围
+
+
+### 1.2  annovar 进行 SV 注释
+mkdir 03.SV_CNV_anno && cd 03.SV_CNV_anno
+##构建数据库
+ln -s ../data/genome.gtf
+ln -s ../data/genome.fasta
+
+gtfToGenePred  -genePredExt genome.gtf genome_refGene.txt 
+retrieve_seq_from_fasta.pl  --format refGene --seqfile genome.fasta genome_refGene.txt --out genome_refGeneMrna.fa
+## 进行注释
+
+ln -s ../data/all_SV.vcf
+ convert2annovar.pl -format vcf4 -allsample -withfreq all_SV.vcf >SV_annovar.input
+ annotate_variation.pl -geneanno --neargene 2000 -buildver genome -dbtype refGene -outfile SV_annovar.output -exonsort SV_annovar.input ./
+ 
+ ### 1.3  snpeff 进行 SV 注释
+ java -jar  /home/lx_sky6/yt/soft/snpEff/snpEff.jar -c ../02.snpeff/snpEff_yt.config -ud 2000 -csvStats SV_snpeff.csv -htmlStats SV_snpeff.html -o vcf Ath10M ../data/all_SV.vcf > all_SV.snpeff.vcf
+ 
+ 
+ **********************************III*********************群体结构分析**************************之后的软件都在/home/lx_sky6/yt/soft/miniconda3/envs/python3.9/bin/环境下
+##step1: snp位点过滤
+##软件： plink 或 vcftools (/home/lx_sky6/yt/soft/miniconda3/envs/python3.9/bin/)
+## vcf 文件: all.vcf
+
+## plink过滤missing和maf(更快)
+vcf=../data/all.vcf
+plink  --vcf $vcf --geno 0.1 --maf 0.01 --biallelic-only strict --out all.missing_maf --recode vcf-iid --allow-extra-chr --set-missing-var-ids @:# --keep-allele-order
+##参数解释：--geno表示missing data rate，maf表示次等位基因的频率，目的是为了保留多态性较高的位点。--allow-extra-chr允许不同格式的染色体id。--set-missing-var-ids自动补齐缺失的snp。id--keep-allele-order保持原始vcf文件的顺序。
+
+## 也可以使用vcftools进行maf和missing过滤(2选1)
+##vcftools  --vcf $vcf --maf 0.01 --max-missing 0.9  --min-alleles 2 --max-alleles 2 --recode --recode-INFO-all --out all.missing_maf
+ 
+ ## filter LD （pass连锁的snp，做structure必须用到，做进化树或者PCA可用可不用。第一步，生成符合条件snp位点的id。注：这一步不要重复多次，因为每重复一次，位点都会减少。第二步，提取snp位点）
+ ## 生成需要保留的位点文件 tmp.ld.prune.in
+ plink --vcf all.missing_maf.vcf --indep-pairwise 50 10 0.2 --out tmp.ld --allow-extra-chr --set-missing-var-ids @:#
+ ##50 连续50个snp之间的连锁情况（1个窗口）；10滑动10个snp的窗口；0.2（R方值）
+ ## 对vcf文件进行过滤生成过虑后的vcf文件( tmp.ld.prune.in为保留的snp列表)
+ plink --vcf all.missing_maf.vcf --extract tmp.ld.prune.in --out all.LDfilter  --recode vcf-iid --keep-allele-order --allow-extra-chr --set-missing-var-ids @:#
+ 
+##plink --vcf  all.missing_maf.vcf  --make-bed --extract tmp.ld.prune.in  --out all.LDfilter --recode vcf-iid  --keep-allele-order  --allow-extra-chr --set-missing-var-ids @:#
+ #####查看过滤前后的snp位点数量
+ cat ../data/all.vcf |grep -v '#'|wc -l
+170795
+cat all.missing_maf.vcf|grep -v '#'|wc -l
+133621
+cat all.LDfilter.vcf|grep -v '#'|wc -l
+8578
+ 
+ ####以下为补充
+##当需要bed文件时
+#使用VCFtools转换成plink需要的格式
+##vcftools --vcf all.filtered2.snp.recode.vcf --plink-tped --out all.filtered2.snp.recodebed
+#生成bed文件
+##plink --tfile all.filtered2.snp.recodebed --make-bed --out all.filtered2.snp.recodebed
+
+##删除缺失率过高的样本 (这一步不需要做，仅供学习参考)
+#查看各个样本的缺失率
+##vcftools --vcf all.filtered2.snp.recode.vcf --missing-indv
+#利用awk 输出缺失率》0.2的样本
+##awk '($5 >0.05){print $0}' out.imiss |cut -f1 >lowDP.indv
+#去除高缺失率的样本
+##vcftools --vcf all.filtered2.snp.recode.vcf --remove lowDP.indv --recode --recode-INFO-all --out all.filtered3
+
+
+##做structure必须做LD过滤（all.LDfilter），做进化树或者PCA及gwas可不用(all.vcf)
+##step2: 进化树构建分析
+##软件：phylip , FastTree, raxml-ng, iqtree, tassel(用于格式转换)
+##vcf 文件：all.LDfilter.vcf
+
+## 对vcf文件进行sort
+run_pipeline.pl -Xms1G -Xmx5G -SortGenotypeFilePlugin -inputFile ../../00.filter/all.LDfilter.vcf -outputFile all.LDfilter.sort.vcf -fileType VCF ##run_pipeline.pl为tassel主程序
+## vcf文件转phylip 格式；其他常用format:## Fasta, Hapmap, Plink, Phylip_Seq, Phylip_Inter, VCF
+run_pipeline.pl -Xms1G -Xmx5G -importGuess all.LDfilter.sort.vcf -ExportPlugin -saveAs sequences.phy -format Phylip_Inter
+
+##1.0 NJ树
+## 链接phylip文件
+ln -s ../00.vcf2phy_yt/sequences.phy .
+
+## 生成dnadist需要的配置文件
+echo -e "sequences.phy\nY" > dnadist.cfg
+
+## 运行dnadist生成距离矩阵文件(结果为outfile)
+dnadist < dnadist.cfg >dnadist.log ##这一步很慢
+
+## 生成neighbor程序需要的配置文件
+mv outfile infile.dist
+echo -e "infile.dist\nY" > neighbor.cfg
+  
+## 进行nj树构建
+neighbor < neighbor.cfg >nj.log
+
+## 对结果格式进行整理
+less infile.dist | tr '\n' '|' | sed 's/| / /g' | tr '|' '\n' >infile.dist.table
+less outtree | tr '\n' ' ' | sed 's/ //g' > outtree.nwk
+## 结果文件：outtree.nwk
+
+##2.0 使用 iqtree 构树
+ln -s ../00.vcf2phy_yt/sequences.phy
+## iqtree可以自动计算选择模型进行构树
+iqtree  -s sequences.phy -nt 36 -m MFP+ASC -bb 1000 -pre out
+
+##指定模型
+iqtree -s sequences.phy  -nt 4 -m GTR+ASC -bb 1000 -pre out
+## 输出结果为：out.treefile
+
+##3.0 使用 Fasttree 构树
+ln -s ../00.vcf2phy_yt/sequences.phy
+FastTree -nt -gtr sequences.phy > out.nwk
+
+##4.0 使用 raxml-ng 构树
+ln -s ../00.vcf2phy_yt/sequences.phy
+##直接构树
+raxml-ng -msa sequences.phy --model GTR+G --prefix out_tree --threads 16 --seed 2 1>raxml.log 2>raxml.err ##自己修改模型
+## 输出结果为：out_tree.raxml.bestTree
+
+## 构树+bootstrap分析
+raxml-ng -all  -msa sequences.phy --model GTR+G --bs-trees 100 --prefix out_treeBS --threads 16  --seed 2 1>raxml_bs.log 2>raxml_bs.err ##自己修改模型
+## 输出结果为out_treeBS.raxml.support
+
+
+
+***********************IV*************************PCA 分析*******************************(/home/lx_sky6/yt/soft/miniconda3/envs/python3.9/bin/)
+##一般跑pca分析的时候是不需要做LD过滤的，直接使用未过滤的vcf文件
+##plink，gcta
+##vcf 文件 all.LDfilter.vcf
+##样品和分群信息对应文件：sample.pop, 第一列是样品，第二列是亚群名称。
+```
+$ head sample.pop
+GA0001 YZR
+GA0002 YZR
+GA0003 YZR
+GA0008 SC
+```
+
+## 进行PCA分析
+plink --vcf ../00.filter/all.LDfilter.vcf --pca 10 --out PCA_LD_out  --allow-extra-chr --set-missing-var-ids @:#
+
+## PCA分析结果绘制二维图
+Rscript ../script/draw_PCA.R PCA_LD_out.eigenvec 1 2 ../data/sample.pop PCA_out_figure
+
+##用未过滤的结果进行pca
+##plink --vcf ../data/all.vcf --pca 10 --out PCA_nonLD_out  --allow-extra-chr --set-missing-var-ids @:#
+##Rscript ../script/draw_PCA.R PCA_nonLD_out.eigenvec 1 2 ../data/sample.pop PCA_out_figure
+
+## PCA分析结果绘制三维图
+Rscript ../script/draw_PCA3d.R PCA_LD_plink.out.eigenvec 1 2 3 ../data/sample.pop PCA_plink.figure3d
+
+
+**********************************************V**************************Structure 分析****************(/home/lx_sky6/yt/soft/miniconda3/envs/python3.9/bin/)
+
+##软件：plink，admixture，pophelper(R 包)
+##vcf 文件：all.LDfilter.vcf
+##安装pophelper包
+install.packages("devtools")
+library("devtools")
+devtools::install_github('royfrancis/pophelper')
+library("pophelper")
+
+##使用的admixture软件
+## vcf格式转bed格式
+plink --vcf ../00.filter/all.LDfilter.vcf --make-bed --out all --allow-extra-chr --keep-allele-order --set-missing-var-ids @:#
+
+#### 生成k=2~4的脚本
+seq 2 4 | awk '{print "admixture --cv -j2 all.bed "$1" 1>admix."$1".log 2>&1"}' > admixture.sh
+
+## 运行admixture
+##bash admixture.sh
+
+## 结果汇总及画图
+mkdir result
+cp ./*.Q result/
+Rscript ../script/draw_admixture.R result all.fam ../data/sample.pop.order structure
+
+## 查看CV error
+$ grep "CV" admix.*.log
+admix.2.log:CV error (K=2): 0.70090
+admix.3.log:CV error (K=3): 0.68096
+admix.4.log:CV error (K=4): 0.66979
+##structure 图的样品顺序很难调整，基本无法自动完成，建议手动排序或者按进化树样品顺序排序。绘图软件为 pophelper（R 包）。
+
+
+*************************VI************************LDdecay 分析*************
+##软件：PopLDdecay(/home/lx_sky6/yt/soft/PopLDdecay/bin/)
+git clone https://github.com/BGI-shenzhen/PopLDdecay.git
+chmod 755 configure
+./configure
+make
+mv PopLDdecay  ./bin/
+##未过滤的VCF 文件 all.vcf
+##亚群样品列表文件 pop.SC.table pop.YZR.table
+```
+$ head pop.SC.stat
+GA0008
+GA0035
+GA0038
+```
+## step1 两个亚群rˆ2值汇总统计计算
+/home/lx_sky6/yt/soft/PopLDdecay/bin/PopLDdecay -InVCF ../data/all.vcf -SubPop ../data/pop.SC.table -MaxDist 500 -OutStat pop.SC.stat
+
+/home/lx_sky6/yt/soft/PopLDdecay/bin/PopLDdecay -InVCF ../data/all.vcf -SubPop ../data/pop.YZR.table -MaxDist 500 -OutStat pop.YZR.stat
+### 结果文件为pop.SC.stat.gz 和pop.YZR.stat.gz
+
+## step2 单个亚群绘图
+/home/lx_sky6/yt/soft/PopLDdecay/bin/Plot_OnePop.pl -inFile pop.SC.stat.gz -output pop.SC.ld
+/home/lx_sky6/yt/soft/PopLDdecay/bin/Plot_OnePop.pl -inFile pop.YZR.stat.gz -output pop.YZR.ld
+
+## step3 多个亚群共同绘图
+### 准备配置文件
+ls pop.*.stat.gz |awk -F"." '{ print $0"\t"$2 }' > ld_stat.list
+### 配置文件内容如下
+$ cat ld_stat.list
+pop.SC.stat.gz SC
+pop.YZR.stat.gz YZR
+### 多亚群LD绘图
+/home/lx_sky6/yt/soft/PopLDdecay/bin/Plot_MultiPop.pl -inList ld_stat.list -output ld_stat.multi -keepR
+
+
+
+************************VII************************LDblock 分析**************(/home/lx_sky6/yt/soft/miniconda3/envs/python3.9/bin/)
+##LD block 分析可以展示基因组局部区域的连锁情况，一般会和 GWAS结合展示。
+##软件LDheatmap(R包) , plink, LDBlockShow
+install.packages("genetics")
+BiocManager::install("snpStats")
+手动下载https://cran.r-project.org/src/contrib/Archive/LDheatmap/安装
+install.packages("~/Downloads/LDheatmap_1.0-6.tar.gz", repos = NULL, type = "source") ##安在自己电脑上的
+
+##未过滤的VCF 文件 all.vcf
+
+## 提取需要展示区域的vcf文件，1号染色体300000~500000
+awk '$1~/ˆ#/ || ($1=="1" && $2 > 300000 && $2 < 500000)' ../00.filter/all.missing_maf.vcf >chr1_300K-500K.vcf
+## 使用plink计算两两SNP Rˆ2值
+plink --vcf chr1_300K-500K.vcf --r2 square --out chr1_300K-500K.square --allow-extra-chr
+## 生成SNP坐标表格
+awk '$1!~/#/ {print $1"\t"$2"\t"$3}' chr1_300K-500K.vcf  > chr1_300K-500K.pos.txt
+## 绘制LD 热图(使用LDheatmap)
+Rscript ../script/draw_ldheatmap.R chr1_300K-500K.square.ld chr1_300K-500K.pos.txt chr1_300K-500K
+
+##或者使用 LDBlockShow 进行 LD block 热图绘制。
+下面使用 LDBlockShow 直接对输入的 vcf 文件进行 LD block 热图绘制。
+LDBlockShow -InVCF ../00.filter/all.missing_maf.vcf -OutPut LDBlockShow -Region 1:300000-500000 -SeleVar 2 -OutPdf -OutPng
+##Can't locate SVG.pm in @INC
+##cpanm SVG即可
+
+
+
+
+
+************************VIII群体选择分析*************************
+##1.1 pi 值计算
+##vcftools软件
+##亚群样品列表文件 pop.SC.table pop.YZR.table 
+##群体变异检测结果文件：all.vcf
+
+## Pi值计算
+mkdir 01.pi && cd 01.pi
+vcf=../data/all.vcf
+window=100000 # 设置窗口大小
+step=10000 # 每次滑动距离
+## SC亚群分析
+##vcftools --vcf $vcf --window-pi $window --window-pi-step $step --keep ../data/pop.SC.table --out ./Pi.pop1
+vcftools --vcf ../data/all.vcf --window-pi 100000 --window-pi-step 10000 --keep ../data/pop.SC.table --out ./Pi.pop1
+## YZR亚群分析
+##vcftools --vcf $vcf --window-pi $window --window-pi-step $step --keep ../data/pop.YZR.table --out ./Pi.pop2
+vcftools --vcf ../data/all.vcf --window-pi 100000 --window-pi-step 10000 --keep ../data/pop.YZR.table --out ./Pi.pop2
+### 输出文件为Pi.pop1.windowed.pi 和 Pi.pop2.windowed.pi
+
+## 绘制pi值沿染色体分布图
+### 生成pi值文件列表
+ls Pi.*.pi |awk -F"." '{print $2"\t"$0}' >Pi.list
+Rscript ../script/draw_pi.R Pi.list Pi_figure
+
+# Pi_figure.SC.png SC亚群Pi值延染色体分布
+# Pi_figure.YZR.png YZR亚群Pi值延染色体分布
+# Pi_figure.bychr.png 两个亚群分染色体Pi值分布
+
+##1.2 ROD 和 Pi-ratio
+##ROD 值公式为 1-PIdomesticated/PIwild，由两个亚群 Pi 值转换而来。同样的，PIratio 计算的是两个亚群 PI 的比值。
+## ROD值和PI_ratio计算
+mkdir 02.ROD_PiRatio && cd 02.ROD_PiRatio
+ln -s ../01.pi/Pi.pop1.windowed.pi
+ln -s ../01.pi/Pi.pop2.windowed.pi
+Rscript ../script/draw_ROD.R Pi.pop1.windowed.pi Pi.pop2.windowed.pi 0.95 output ##pop1# 野生亚群pi值; pop2 # 驯化亚群pi值
+### 输出阈值信息
+$ cat output.ROD_PiRatio.cutoff
+Iterm	cutoff
+ROD(1-pop2/pop1)	0.519811973169422
+Piratio1(pop1/pop2)	2.08251756421412
+Piratio2_(pop2/pop1)	1.70224658911566
+
+## pi-ratio绘图
+## output.PIratio1.pdf
+## output.PIratio1.png
+## output.PIratio2.pdf
+## output.PIratio2.png
+## ROD绘图
+## output.ROD.pdf
+## output.ROD.png
+
+##1.3 TAJIMAD 计算
+##软件vcftools
+##亚群样品列表文件 pop.SC.table pop.YZR.table 群体变异检测结果文件：all.vcf
+
+## tajimaD计算
+mkdir 03.tajimaD/ && cd 03.tajimaD/
+vcf=../data/all.vcf
+window=100000
+##vcftools --vcf $vcf --TajimaD $window --keep ../data/pop.SC.table --out TajimaD.pop1
+vcftools --vcf ../data/all.vcf --TajimaD 100000 --keep ../data/pop.SC.table --out TajimaD.pop1
+
+vcftools --vcf ../data/all.vcf  --TajimaD 100000 --keep ../data/pop.YZR.table --out TajimaD.pop2
+### 结果文件为 *.Tajima.D
+
+ls TajimaD.*.Tajima.D |awk -F"." '{print $2"\t"$0}' > TajimaD.list
+ Rscript ../script/draw_tajimaD.R  TajimaD.list TajimaD_figure
+## 输出图片
+#TajimaD_figure.bychr.pdf
+#TajimaD_figure.bychr.png
+#TajimaD_figure.SC.pdf
+#TajimaD_figure.SC.png
+#TajimaD_figure.YZR.pdf
+#TajimaD_figure.YZR.png
+
+##1.4 Fst 计算
+##软件vcftools
+##亚群样品列表文件 pop.SC.table pop.YZR.table 群体变异检测结果文件：all.vcf
+mkdir 04.Fst && cd 04.Fst
+vcf=../data/all.vcf
+window=100000
+step=10000
+##vcftools --vcf $vcf --fst-window-size $window --fst-window-step $step --weir-fst-pop ../data/pop.SC.table --weir-fst-pop ../data/pop.YZR.table --out ./Fst.pop1.pop2
+vcftools --vcf ../data/all.vcf --fst-window-size 100000 --fst-window-step 10000 --weir-fst-pop ../data/pop.SC.table --weir-fst-pop ../data/pop.YZR.table --out ./Fst.pop1.pop2
+### 结果文件为*.windowed.weir.fst
+
+### Fst 绘图
+../script/draw_Fst.R Fst.pop1.pop2.windowed.weir.fst ./Fst.pop1.pop2.Fst
+
+
+##1.5 ROD 与 Fst 结果整合
+mkdir 05.ROD_Fst && cd 05.ROD_Fst
+ln -s ../04.Fst/Fst.pop1.pop2.windowed.weir.fst ##6列
+## 链接之前生成的ROD表格
+ln -s ../02.ROD_PiRatio/output.ROD_PiRatio.table
+## 提取chr start end ROD 这4列
+awk '{print $2"\t"$3"\t"$4"\t"$7}' output.ROD_PiRatio.table  > ROD.table
+
+## 也可以提取Pi-ratio数据进行后续分析
+##awk '{print $2"\t"$3"\t"$4"\t"$8}' output.ROD_PiRatio.table > ROD.table
+## 准备基因的位置信息文件gff3
+ ln -s ../data/genome.gff3
+ awk '$3=="gene"' genome.gff3 > gene.gff3
+ 
+ ## 按ROD值和Fst值提取top对应窗口（install.packages("ggExtra")）
+ Rscript ../script/draw_ROD_Fst.R ROD.table  Fst.pop1.pop2.windowed.weir.fst 0.95 output
+ ### 0.95百分位数，0.95表示95百分位即top 5%
+###输出结果如下：
+## Fst ROD 是否显著的汇总表 output.Fst_ROD.table
+## Fst和ROD阈值信息 output.Fst_ROD.cutoff
+## Fst和ROD的散点图 output.Fst_ROD.png
+
+## 接着提取满足阈值的窗口并转成bed格式
+
+awk '$NF == "sig"' output.Fst_ROD.table | awk '{print $1"\t"$2-1"\t"$3}' | sort -k 1,1 -k 2,2n >output.Fst_ROD.top.bed
+##$NF代表  ：最后一个Field(列)，这里就是赵最后一列是sig的行
+
+## 对有重叠的窗口进行合并
+ bedtools merge -i output.Fst_ROD.top.bed > output.Fst_ROD.top.merge.bed
+ 
+ ## 查看基因和显著性窗口的重叠关系
+ bedtools intersect -wo -F 0.1 -a output.Fst_ROD.top.merge.bed -b gene.gff3 > output.Fst_ROD.top.overlap
+ ## 格式调整，只保留候选的基因位置信息
+ 
+ awk '{print $4"\t"$7"\t"$8"\t"$10"\t"$12}' output.Fst_ROD.top.overlap | sort -u | sort -k 1,1 -k 2,2n > Fst_ROD.top.gene
+ 
+ 
+ *************************VIIII种群历史群体大小推断*********************(/home/lx_sky6/yt/soft/miniconda3/envs/psmc/bin/)
+ ##PSMC 是经典的种群历史有效群体大小推断软件，该软件基于单样品高深度重测序数据进行分析。
+ ##PSMC SMC++ treemix
+ ##基因组文件: genome.fasta
+ ##处理好的 bam 文件：C96.sort.markdup.bam
+ ##群体世代间隔时间 g 和世代突变速率 u
+ ```{一定要conda安装PSMC,并且icu=56.1版本}
+ conda create -n psmc
+ conda activate psmc
+ conda install  psmc iuc=56.1
+ ```
+ ###### 单个样本PSMC分析
+ ref=../data/Chr01.fa
+ bam=../data/X4.Chr01.bam
+outpre=sample
+## 获取consensus序列
+ ##bcftools mpileup -C 50 -O u -f $ref $bam | bcftools call  -c -Ov - |  vcfutils.pl vcf2fq -d 10 -D 100 > $outpre.fq
+ bcftools mpileup -C 50 -O u -f ../data/Chr01.fa ../data/X4.Chr01.bam | bcftools call  -c -Ov - |  vcfutils.pl vcf2fq -d 10 -D 100 > sample.fq ##vcftools里面的
+ ##-c 获取一致性序列
+ ##-d 测序深度小于多少屏蔽为N,一般设置平均测序深度的1/3左右
+ ##-D 某个位点超过多少深度也屏蔽为N
+ ```
+ @Chr01
+nnnnnnnnnnnnnnnnnnnnncttacttaaatttcagatttcagataatttaatttgtgc
+cggtaagcttttgattatgcaatgccaagtcgtactgatggagttggaccacactacaac
+aatattgcattttattttcatatatcagattaatttcgtaattttggttgctatttattg
+```
+
+## 转换成fasta-like格式
+fq2psmcfa -q 20 sample.fq > sample.psmcfa
+ ```
+ >Chr01
+NNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNN
+NNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNN
+TTKTTTTKTNNNNTTTTKTNTTNNTTKTNTTTNNNNTTTTNNNTTTTTNNNNTTTNTTTT
+TTTTTTTTTTTTTTTTKKTTTTTTKTTTTTKTTKTTTKTTTTTTTTTTKTTTKKKKTKKK
+TTTTTTTTTTTTKTTNNNNNNNNNNNNNNNNNNNNNNTTTNNNNNNNNNNNNNNNNNNNN
+NNNNNNNNNNNNNNNTNNNNNNNNTTTNNNNNNNNNNNNNNTTTTTTNNNNNNNNNNNNN
+```
+ ## psmc分析
+psmc -N25 -t15 -r5 -p "4+25*2+4+6" -o sample.psmc sample.psmcfa
+ ##这里的参数不需要修改
+ 
+ ## psmc绘图 世代间隔7.5，突变速率2.9e-8 (种子7.5年长大开花结果产生下一代)##node1跑
+/home/lx_sky6/yt/soft/psmc/utils/psmc_plot.pl -g 7.5 -u 2.9e-8  sample.psmc.plot sample.psmc
+  
+  ## eps图片格式转换成pdf
+  ```
+  https://www.ctan.org/pkg/epstopdf
+  cd soft
+  unzip epstopdf.zip
+  ```
+## /home/lx_sky6/yt/soft/epstopdf/epstopdf.pl $outpre.psmc.plot.eps $outpre.psmc.plot.pdf
+ /home/lx_sky6/yt/soft/epstopdf/epstopdf.pl sample.psmc.plot.eps sample.psmc.plot.pdf
+ 
+ ###### bootstrap分析
+ ## 对长序列进行切分
+ ##splitfa $outpre.psmcfa > $outpre.split.psmcfa
+ 
+ splitfa sample.psmcfa >sample.split.psmcfa
+ ## 创建bootstrap分析目录
+ mkdir sample.bootstrap
+ 
+ seq 100 | while read aa; do echo "psmc -N25 -t15 -r5 -b -p \"4+25*2+4+6\" -o sample.bootstrap/round-$aa.psmc sample.split.psmcfa " ;done > sample.psmc_bootstrap.sh
+ ## 运行bootstrap分析
+ sh sample.psmc_bootstrap.sh
+ 
+ ## 合并结果
+ cat sample.psmc sample.bootstrap/round-*.psmc > sample.addboot.psmc
+ 
+ ## 重新绘图
+ psmc_plot.pl -g 7.5 -u 2.9e-8 sample.addboot.psmc.plot sample.addboot.psmc
+ 
+ ## eps转PDF图片
+ /home/lx_sky6/yt/soft/epstopdf/epstopdf.pl  sample.addboot.psmc.plot.eps sample.addboot.psmc.plot.pdf
+ 
+ 1）多样本数据整合绘图
+ ln -s ../data/X4.psmc
+ ln -s ../data/X12.psmc
+ 
+ psmc_plot.pl -R -M "X4,X12"  X4-X12.psmc.plot X4.psmc X12.psmc
+ 
+ ## eps转PDF
+   /home/lx_sky6/yt/soft/epstopdf/epstopdf.pl X4-X12.psmc.plot.eps X4-X12.psmc.plot.pdf
+   
+   
+   +++++++++++++++++++++++++++++++++++ treemix 进行基因交流分析++++++++++++++++++++++++++++(/home/lx_sky6/yt/soft/miniconda3/envs/py2/bin/)
+1）群体 vcf 文件
+2）群体分群信息
+
+cd 03.treemix/
+ln -s ../data/treemix.vcf .
+ln -s ../data/treemix_pop.list .
+
+## 生成cluster文件，用于plink提取亚群freq信息
+awk '{print $1"\t"$1"\t"$2}' treemix_pop.list  > pop.cluster
+
+## 生成亚群列表信息文件，用户treemix热图绘制
+cut -f 3 pop.cluster |sort -u > pop.order
+
+## 过滤LD
+plink --vcf treemix.vcf  --indep-pairwise 50 10 0.2 --out tmp.ld --allow-extra-chr  --set-missing-var-ids @:# --keep-allele-order ##什么标准
+
+## 基于LD过滤snp位点并生成freq文件
+ plink --vcf treemix.vcf  --extract tmp.ld.prune.in  --freq --missing  --within pop.cluster --out input --allow-extra-chr --set-missing-var-ids @:# --keep-allele-order
+
+## 压缩freq结果文件
+gzip input.frq.strat
+
+## 将freq文件转成treemix输入格式(https://bitbucket.org/nygcresearch/treemix/downloads/ 下载plink2treemix.py)
+python /home/lx_sky6/yt/script/treemix_toolsplink2treemix.py input.frq.strat.gz input_treemix.frq.gz
+
+## 设置0~3次基因交流进行treemix分析
+seq(0,3,1) | while read i;  do echo "treemix  -global -i input_treemix.frq.gz -m $i -root WS -o out.$i > treemix_$i.log 
+ Rscript ../script/treemixVarianceExplained.R out.$i > out.$i.explained
+ Rscript  ../script/draw_treemix.R  out.$i pop.order  out.$i "  > treemix_$i.sh ; done
+## treemix计算，如果有亚群只包含单个样品, 设置-noss
+## 如需要计算p值，设置-se, 但会消耗大量运行时间
+
+## 单独运行每个treemix_*.sh 得到treemix分析结果
+sh treemix_0.sh
+sh treemix_1.sh
+sh treemix_2.sh
+sh treemix_3.sh
+
+##查看解释度, 一般认为解释度需要达到 99.8% 以上。
+tail -n 1 ./out.*.explained
+==> ./out.0.explained <==
+Variance of relatedness between populations explained by the model	0.970814006013843
+
+==> ./out.1.explained <==
+Variance of relatedness between populations explained by the model	1
+
+==> ./out.2.explained <==
+Variance of relatedness between populations explained by the model	1
+
+==> ./out.3.explained <==
+Variance of relatedness between populations explained by the model	1
+

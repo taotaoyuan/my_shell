@@ -1,0 +1,275 @@
+##@@参考https://yanzhongsino.github.io/2021/09/11/bioinfo_synteny_WGDI/
+
+export PATH=/home/lx_sky6/software/miniconda3/envs/wgdi2/bin/:$PATH
+cd /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/19-WGD/Vv
+
+ln -s ../../18-Collinearity/Vv.chr.gff ./Vv.chr.gff
+
+用脚本得到length文件
+python /home/lx_sky6/software/miniconda3/envs/jcvi/generate_conf.py -p Vv Vvinifera_457_Genoscope.12X.fa Vv.chr.gff
+
+
+python /home/lx_sky6/yxl/zangyaohongjingtian/analysis/wgd/test/01.getgff.py Vv.chr.gff old.gff
+
+python /home/lx_sky6/yxl/zangyaohongjingtian/analysis/wgd/test/02.gff_lens.py old.gff Vv Vv.gff
+
+cp ../../18-Collinearity/Vv.chr. ./Vv.chr.cds.fa
+cp ../../18-Collinearity/Vv.chr.cds.fa ./Vv.chr.cds.fa
+
+##改名字
+python /home/lx_sky6/yxl/zangyaohongjingtian/analysis/wgd/wgdi/script/03.seq_newname.py  Vv.gff Vv.chr.cds.fa Vv.chr.rename.cds.fa
+
+python /home/lx_sky6/yxl/zangyaohongjingtian/analysis/wgd/wgdi/script/03.seq_newname.py  Vv.gff Vv.chr.pep.fa Vv.chr.rename.pep.fa
+
+##diamond比对
+diamond makedb --in Vv.chr.rename.pep.fa  --db Vv
+diamond blastp --db Vv -q Vv.chr.rename.pep.fa --outfmt 6 --out Vv.blastp.txt --threads 40
+
+
+
+wgdi -d Vv.conf
+
+wgdi -icl Vv.conf
+
+wgdi -ks Vv.conf
+
+wgdi -bi Vv.conf
+
+wgdi -c Vv.conf
+
+wgdi -bk Vv.conf
+##生成RJ.block.new.csv文件，查看该文件确定大致几个峰，如R.juparensis为2个峰。以便后续对不同的峰的拟合。
+
+##拟合（2个峰）@@输入文件为上一步生成的-bk的结果：RJ.block.new.csv
+wgdi -kp \? > peak1.conf
+wgdi -kp \? > peak2.conf
+
+wgdi -kp peak1.conf
+wgdi -kp peak2.conf
+
+接着，我们将用blockks步骤输出的ath.ks_peak1.distri.csv和tah.ks_peak2.distri.csv 作为peakfit模块的输入，用于拟合。
+wgdi -pf \? >> peak1.conf
+wgdi -pf \? >> peak2.conf
+
+
+wgdi -pf peak1.conf
+wgdi -pf peak2.conf
+##@@@@
+##peak1拟合
+R-square: 0.9719711473656675
+The gaussian fitting curve parameters are :
+5.330626463223075  |  0.5728706564419397  |  0.08973340792214798
+##peak2拟合
+R-square: 0.7090441530685588
+The gaussian fitting curve parameters are :
+1.7828789246129175  |  1.9097350609993606  |  0.2988051699137525
+###@@@把数据存入新建一个 all_ks.csv文件, 该文件的第一行为标题行，第二行以后为数据行。一共有4+3n列，其中第一列是样本信息，第2-3列对应线条的属性，后面都是拟合参数，用wgdi拟合过其他物种的peak，也得到了一些拟合参数，那么添加到这个文件中。
+#####————————————————————如下格式（可到excel种查看）
+,color,linewidth,linestyle,,,,,,
+R.juparensis,Orange,2,-,5.330626463,0.572870656,0.089733408,1.782878925,1.909735061,0.29880517
+R.crenulata,red,2,-,6.348648218,0.570954869,0.083551771,1.587567369,1.82302068,0.338777014
+R.sacra,green,2,-,5.32052093,0.589256508,0.098267186,1.404132951,1.821246095,0.36959668
+R.wallichiana,blueviolet,2,-,5.247847919,0.589472063,0.096411643,1.512384,1.829303076,0.347129924
+K.fedtschenkoi,coral,2,-,4.785793123,0.414397726,0.110059948,1.125857445,1.702322885,0.471985944
+R.crenulata-R.sacra,olive,2,-,5.648999092,0.579745314,0.098096955,,,
+R.crenulata-R.wallichiana,pink,2,-,6.454701675,0.578418335,0.090105531,,,
+R.sacra-R.wallichiana,purple,2,-,4.470687347,0.56729043,0.117318285,,,
+R.crenulata-K.fedtschenkoi,grey,2,-,3.449710959,0.589408487,0.140683058,,,
+R.sacra-K.fedtschenkoi,brown,2,-,3.63572353,0.595774049,0.137003917,,,
+R.wallichiana-K.fedtschenkoi,cyan,2,-,3.593947323,0.601934676,0.139399142,,,		
+#####————————————————————
+wgdi -kf >> RJ.conf
+###@@@kf
+[ksfigure]
+ksfit = all_ks.fit.txt
+labelfontsize = 15
+legendfontsize = 15
+xlabel = none
+ylabel = none
+title = none
+area = 0,4
+figsize = 10,6.18
+savefig =  all_ks.fit.pdf
+###
+
+wgdi -kf RJ.conf
+##生成all_ks.fit.pdf
+
+
+
+
+#####一下为配置文件
+##RJ.conf
+[dotplot]
+blast = RJ.blastp.txt
+gff1 = RJ.gff
+gff2 = RJ.gff
+lens1 = RJ.len
+lens2 = RJ.len
+genome1_name = R. juparensis
+genome2_name = R. juparensis
+multiple  = 2
+score = 100
+evalue = 1e-5
+repeat_number = 20
+position = order
+blast_reverse = false
+ancestor_left =  none
+ancestor_top = none
+markersize = 0.5
+figsize = 10,10
+savefig = RJ.wgdi.pdf
+
+
+[collinearity]
+gff1 = RJ.gff
+gff2 = RJ.gff
+lens1 = RJ.len
+lens2 = RJ.len
+blast = RJ.blastp.txt
+blast_reverse = false
+multiple  = 1
+process = 8
+evalue = 1e-5
+score = 100
+grading = 50,40,25
+mg = 25,25
+pvalue = 0.2
+repeat_number = 10
+positon = order
+savefile = RJ.collinear.txt
+
+
+[ks]
+cds_file = Rjup_chromosome_rename_cds.fasta
+#cat all cds files together
+pep_file = Rjup_chromosome_rename_protein.fasta
+#cat all pep files together
+align_software = muscle
+pairs_file = RJ.collinear.txt
+ks_file = RJ.diamond.ks
+
+[blockinfo]
+blast = RJ.blastp.txt
+gff1 = RJ.gff
+gff2 = RJ.gff
+lens1 = RJ.len
+lens2 = RJ.len
+collinearity = RJ.collinear.txt
+score = 100
+evalue = 1e-5
+repeat_number = 20
+position = order
+ks = RJ.diamond.ks
+ks_col = ks_YN00
+savefile = RJ.block.csv
+
+
+[correspondence]
+blockinfo = RJ.block.csv
+lens1 = RJ.len
+lens2 = RJ.len
+tandem = false
+tandem_length = 200
+pvalue = 0.2
+lock_length = 5
+multiple  = 2
+homo = -1,1
+savefile = RJ.block.new.csv
+
+
+[blockks]
+lens1 = RJ.len
+lens2 = RJ.len
+genome1_name = R. juparensis
+genome2_name = R. juparensis
+blockinfo = RJ.block.new.csv
+pvalue = 1
+tandem = true
+tandem_length = 200
+markersize = 1
+area = -1,3
+block_length = 5
+figsize = 8,8
+savefig = blocks.new.png
+
+
+[kspeaks]
+blockinfo = RJ.block.new.csv
+pvalue = 0.2
+tandem = false
+block_length = 5
+ks_area = 0,10
+multiple  = 2
+homo = 0.3,1
+fontsize = 9
+area = 0,3
+figsize = 10,6.18
+savefig = KS_median.distri.png
+savefile = ks_median.distri.csv
+###@@@@
+
+##peak1.conf
+####@@@@@@@@@@
+[peaksfit]
+blockinfo = ks_median.distri.csv
+mode = median
+bins_number = 200
+ks_area = 0,3
+fontsize = 9
+area = 0,3
+figsize = 10,6.18
+savefig = vit.ks.end.png
+
+[ksfigure]
+ksfit = all_ks.fit.txt
+labelfontsize = 15
+legendfontsize = 15
+xlabel = none
+ylabel = none
+title = none
+area = 0,4
+figsize = 10,6.18
+savefig =  all_ks.fit.pdf
+####@@@@@@@@@@
+
+
+###peak2.conf
+##@@@@@@@@@@
+[kspeaks]
+blockinfo = ks_median.distri.csv
+pvalue = 0.05
+tandem = true
+block_length = 5
+ks_area = 1.25,2.75
+multiple  = 1
+homo = -1,1
+fontsize = 9
+area = 0,4
+figsize = 10,6.18
+savefig = RJ.ks_peak2.distri.pdf
+savefile = RJ.ks_peak2.distri.csv
+
+[peaksfit]
+blockinfo = RJ.ks_peak2.distri.csv
+mode = median
+bins_number = 200
+ks_area = 0,10
+fontsize = 9
+area = 0,3
+figsize = 10,6.18
+shadow = true
+savefig = RJ.ks_peak2.peaksfit.pdf
+###@@@@@@@
+
+
+
+##物种间
+diamond makedb --in GJ.rename.fa --db GJ.rename.fa
+diamond blastp --db GJ.rename.fa -q Pans.rename.fa  --outfmt 6 --out GJ.Pans.blastp.txt --threads 30
+##
+PansNC_065872.1g00001   GJChr007g01398  46.9    113     40      3       110     202     705     817     4.33e-14        71.6
+## {conf文件中的gff1为第一列的物种}
+
+
+

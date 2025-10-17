@@ -1,0 +1,144 @@
+##snap训练
+
+##其一：maker结果给snap
+cd ~/yt/0720_DDM_genome/9-evm3/snap
+export PATH=/home/lx_sky6/software/miniconda3/bin/$PATH
+
+/home/lx_sky6/yt/soft/maker/bin/maker2zff -l 50 -x 0.5 ../../9-braker3/maker/genome.fa.maker.output/genome.fa.all.gff.bak
+
+fathom genome.ann genome.dna -gene-stats &> gene-stats.log
+fathom genome.ann genome.dna -validate &> validate.log
+
+perl -ne 'print "$1\n" if /.*:\s+(\S+)\s+OK/' validate.log > zff2keep.txt
+perl -e 'open IN, "zff2keep.txt"; while (<IN>) { chomp; $keep{$_} = 1; } while (<>) { if (m/>/) { print; } else { chomp; @_ = split /\t/; print "$_\n" if exists $keep{$_[-1]}; } }' genome.ann > out
+mv out genome.ann
+fathom genome.ann genome.dna -categorize 200
+rm alt.* err.* olp.* wrn.*
+fathom genome.ann genome.dna -export 200 -plus
+mkdir params; cd params
+forge ../export.ann ../export.dna
+cd ..
+hmm-assembler.pl species params > species.hmm
+/home/lx_sky6/yt/soft/snap/snap species.hmm genome.Androsace_tapete.fa > snap_out.zff
+
+
+/home/lx_sky6/yt/soft/EVM_r2012-06-25/OtherGeneFinderTrainingGuide/SNAP/SNAP_output_to_gff3.pl snap_out.zff genome.Androsace_tapete.fa > snap_out.gff3
+gff3_clear.pl --prefix snap snap_out.gff3 > aa; mv aa snap.gff3
+cd ..
+
+
+
+
+##其二：augustus的结果给snap
+export PATH=/home/lx_sky6/software/miniconda3/envs/py_36/bin/$PATH ##(在node1节点)
+/home/lx_sky6/yt/soft/EVM_r2012-06-25/OtherGeneFinderTrainingGuide/SNAP/gff3_to_SNAP_train.pl ati.filter2.gff3 genome.Androsace_tapete.fa
+
+fathom genome.ann genome.dna -gene-stats &> gene-stats.log
+##比如说这里的测试数据集就有1101个基因，几乎平均的分布在正负链上, 
+
+```
+0.479997 avg GC fraction (min=0.271079 max=0.698113)
+1101 genes (plus=557 minus=544)
+270 (0.245232) single-exon
+831 (0.754768) multi-exon
+278.155792 mean exon (min=20 max=2898)
+503.508636 mean intron (min=31 max=2986)
+```
+
+fathom genome.ann genome.dna -validate &> validate.log
+##这里的1172个基因有0个warning，71个errors，错误类型粗略看了一眼基本都是内部终止密码子
+```
+....
+Chr010: genewise77754.t1 109213867 109216590 2 + errors(1): cds:internal_stop
+Chr010: genewise79496.t1 147894353 147896198 7 + errors(1): cds:internal_stop
+Chr010: genewise81448.t1 177168496 177168951 1 + errors(1): cds:internal_stop
+Chr010: genewise82017.t1 185640323 185641045 1 + errors(1): cds:internal_stop
+Chr010: genewise82275.t1 187694146 187697360 8 + errors(1): cds:internal_stop
+Chr010: genewise82328.t1 188401253 188404624 10 - errors(1): cds:internal_stop
+Scaffold003: genewise83697.t1 4239050 4241205 3 + errors(1): cds:internal_stop
+Scaffold012: genewise84684.t1 1725216 1726886 2 - errors(1): cds:internal_stop
+Scaffold022: genewise85055.t1 119536 120018 1 + errors(1): cds:internal_stop
+Scaffold068: genewise86447.t1 9329 10561 1 - errors(1): cds:internal_stop
+Scaffold142: genewise86855.t1 21935 23640 2 - errors(1): cds:internal_stop
+1172 genes, 1101 OK, 0 warnings, 71 errors
+```
+
+后续就可以开始参数预测, 先用fathom genome.ann genome.dna -categorize 2000  将序列分类，这里的2000表示基因两侧会额外有2000bp的序列。该参数推荐使用基因一半的长度，如果基因比较稠密则要调低.
+```
+perl -ne 'print "$1\n" if /.*:\s+(\S+)\s+OK/' validate.log > zff2keep.txt ##去掉errors的71个基因
+
+perl -e 'open IN, "zff2keep.txt"; while (<IN>) { chomp; $keep{$_} = 1; } while (<>) { if (m/>/) { print; } else { chomp; @_ = split /\t/; print "$_\n" if exists $keep{$_[-1]}; } }' genome.ann > out
+rm alt.* err.* olp.* wrn.*
+mv out genome.ann
+ ```
+ 
+fathom genome.ann genome.dna -categorize 2000
+rm alt.* err.* olp.* wrn.*
+
+这里只用最后一类基因，也就是每个序列上只有一个基因。用
+fathom uni.ann uni.dna -export 2000 -plus
+只输出unigene中正链基因
+
+mkdir params; cd params
+
+forge ../export.ann ../export.dna
+cd ..
+
+hmm-assembler.pl species params > species.hmm
+/home/lx_sky6/yt/soft/snap/snap species.hmm genome.Androsace_tapete.fa > snap_out.zff
+##删掉snap_out.zff文件中的scoring....decoding.10.20.30.40.50.60.70.80.90.100 done这些行
+cat snap_out.zff |sed '/scor/d' >motified.zff
+
+/home/lx_sky6/yt/soft/EVM_r2012-06-25/OtherGeneFinderTrainingGuide/SNAP/SNAP_output_to_gff3.pl motified.zff genome.Androsace_tapete.fa > snap_out.gff3
+gff3_clear.pl --prefix snap snap_out.gff3 > aa; mv aa snap.gff3
+cd ..
+
+
+
+
+###圆丛红景天
+fathom genome.ann genome.dna -gene-stats &> gene-stats.log
+```
+0.463302 avg GC fraction (min=0.402452 max=0.514012)
+1667 genes (plus=847 minus=820)
+752 (0.451110) single-exon
+915 (0.548890) multi-exon
+387.159821 mean exon (min=7 max=2865)
+199.474274 mean intron (min=44 max=4099)
+```
+
+fathom genome.ann genome.dna -validate &> validate.log
+```
+2357 genes, 1667 OK, 2 warnings, 690 errors
+##error都是内部终止密码子
+```
+fathom genome.ann genome.dna -categorize 3000
+
+
+##1667个基因进行后续
+```
+perl -ne 'print "$1\n" if /.*:\s+(\S+)\s+OK/' validate.log > zff2keep.txt ##去掉errors和warnings的基因
+perl -e 'open IN, "zff2keep.txt"; while (<IN>) { chomp; $keep{$_} = 1; } while (<>) { if (m/>/) { print; } else { chomp; @_ = split /\t/; print "$_\n" if exists $keep{$_[-1]}; } }' genome.ann > out
+rm alt.* err.* olp.* wrn.*
+mv out genome.ann
+ ```
+ 
+fathom genome.ann genome.dna -categorize 3000
+rm alt.* err.* olp.* wrn.*
+fathom uni.ann uni.dna -export 3000 -plus
+
+mkdir params; cd params
+
+forge ../export.ann ../export.dna
+cd ..
+
+hmm-assembler.pl species params > species.hmm
+nohup /home/lx_sky6/yt/soft/snap/snap species.hmm final_assembly_descending.fa > snap_out.zff &
+##删掉snap_out.zff文件中的scoring....decoding.10.20.30.40.50.60.70.80.90.100 done这些行
+cat snap_out.zff |sed '/scor/d' >motified.zff
+
+##export PATH=/home/lx_sky6/software/miniconda3/envs/py_36/bin/$PATH
+/home/lx_sky6/yt/soft/EVM_r2012-06-25/OtherGeneFinderTrainingGuide/SNAP/SNAP_output_to_gff3.pl motified.zff genome.Androsace_tapete.fa > snap_out.gff3
+gff3_clear.pl --prefix snap snap_out.gff3 > aa; mv aa snap.gff3
+perl -p -i  -e 's/\t\S+/\tsnap/' snap.gff3
+cd ..

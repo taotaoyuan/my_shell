@@ -1,0 +1,743 @@
+##1. genocome survey
+GCE
+cd /home/lx_sky6/yt/0720_DDM_genome/0-GCE
+##k-mer频数统计
+/home/lx_sky6/yt/soft/GCE/gce-1.0.2/kmerfreq -k 17 -t 40  -p DDM -w 0 reads.list
+##获取k-mer总数
+less DDM.kmer.freq.stat | grep "#Kmer indivdual number"
+#Kmer indivdual number: 59651902533
+
+##获取k-mer深度分布表
+less DDM.kmer.freq.stat | perl -ne 'next if(/^#/ || /^\s/); print; ' | awk '{print $1"\t"$2}' > DDM.kmer.freq.stat.2colum
+
+
+##纯合模式
+/home/lx_sky6/yt/soft/GCE/gce-1.0.2/gce -f DDM.kmer.freq.stat.2colum -g 21891721204 > gce.table  2>gce.log
+
+```
+the unique peak is 0
+do not have hybrid peak!
+for hybrid: a[1/2]=0.168807 a1=0.124559
+kmer-species heterozygous ratio is about 0.0921839
+for hybrid: b[1/2]=0.000765449 b1=1.32326e-05
+kmer-individual heterozygous ratio is about 0.000382871
+
+Final estimation table:
+raw_peak	effective_kmer_species	effective_kmer_individuals	coverage_depth	genome_size	a[1/2]	a[1]	b[1/2]	b[1]
+14	593833034	30679555746	6.77561	4.52794e+09	0.168807	0.124559	0.000765449	1.32326e-05
+
+Discrete mode estimation finished!
+```
+
+/home/lx_sky6/yt/soft/GCE/gce-1.0.2/gce -f DDM.kmer.freq.stat.2colum -g 21891721204 -H 1 -c 10 > gce2.table 2>gce2.log
+
+
+
+##hifiasm
+hifiasm -t 120  --hg-size 2g  /home/lx_sky6/yt/0720_DDM_genome/3-hifiasm/cell_1234.fastq.gz
+
+awk '/^S/ {print ">"$2"\n"$3}' hifiasm.asm.bp.p_ctg.gfa|seqkit seq -w 60 >DDM.hifi_assembled.fasta
+
+##3-purge_dups
+cd /home/lx_sky6/yt/0720_DDM_genome/3-purge_dups
+export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/purge_dups/bin/:$PATH
+cat ../3-purge_haplotigs/DDM.hifi_assembled.fasta | seqkit seq -m 4999 > contigs.filter5k.fasta
+/home/lx_sky6/software/miniconda3/envs/yt/bin/minimap2 -ax map-hifi contigs.filter5k.fasta /home/lx_sky6/yt/0720_DDM_genome/2-hifiasm/cell_1.2.fastq.gz   -t 60| pigz -c -p 60 > pacbio.paf.gz
+
+/home/lx_sky6/yt/soft/miniconda3/envs/purge_dups/bin/pbcstat pacbio.paf.gz
+/home/lx_sky6/yt/soft/miniconda3/envs/purge_dups/bin/calcuts PB.stat > cutoffs 2> calcults.log
+
+/home/lx_sky6/yt/soft/miniconda3/envs/purge_dups/bin/split_fa contigs.filter5k.fasta  >asm.split
+minimap2 -xasm5 -DP -t 60 asm.split asm.split | pigz -c -p 60 > asm.split.self.paf.gz
+/home/lx_sky6/yt/soft/purge_dups/bin/purge_dups -2 -a 50 -f 0.9 -l 5000 -T cutoffs -c PB.base.cov asm.split.self.paf.gz > dups.bed 2> purge_dups.log
+
+/home/lx_sky6/yt/soft/purge_dups/bin/get_seqs dups.bed contigs.filter5k.fasta
+##2593108248bp 4572contig
+##C:98.3%[S:87.5%,D:10.8%],F:0.5%,M:1.2%,n:425
+
+##dup太高
+##在pure_dups的基础上继续使用purge_haplotigs
+cd /home/lx_sky6/yt/0720_DDM_genome/3-purge_dups/1-purge-haplotigs
+export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/py2/bin:$PATH
+
+/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools faidx purged.fa
+
+/home/lx_sky6/software/miniconda3/envs/yt/bin/minimap2 -ax map-hifi -t 60 purged.fa  /home/lx_sky6/yt/0720_DDM_genome/2-hifiasm/cell_1.2.fastq.gz |/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools view -bS -@ 60 |/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools sort -@ 40 >pacbio.bam
+/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools index pacbio.bam -@ 40
+/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools flagstat  hifi.map.sort.bam  >  flagstat.tax ##23694282 + 0 mapped (98.89% : N/A)
+
+purge_haplotigs hist -b pacbio.bam -g purged.fa  -t 60
+purge_haplotigs cov -i pacbio.bam.gencov -o coverage_stats.csv -l 8 -m 38 -h 150 -j 60 -s 60
+purge_haplotigs purge -g purged.fa -c coverage_stats.csv -b pacbio.bam -t 20  -a 70 -d
+
+##
+##node6节点运行(8.15晚)
+purge_haplotigs cov -i pacbio.bam.gencov -o coverage_stats.csv -l 8 -m 38 -h 150 -j 60 -s 60
+purge_haplotigs purge -g purged.fa -c coverage_stats.csv -b pacbio.bam -t 20  -a 70 -d
+##2319667868bp 322 contigs
+##C:97.4%[S:88.0%,D:9.4%],F:0.2%,M:2.4%,n:425 ##使用这个结果
+
+
+
+##3-purge_haplotigs
+cd /home/lx_sky6/yt/0720_DDM_genome/3-purge_haplotigs
+export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/py2/bin:$PATH
+
+##/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools faidx DDM.hifi_assembled.fasta
+##/home/lx_sky6/software/miniconda3/envs/yt/bin/minimap2 -ax map-hifi -t 60 DDM.hifi_assembled.fasta  /home/lx_sky6/yt/0720_DDM_genome/2-hifiasm/cell_1.2.fastq.gz |/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools view -bS -@ 60 |/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools sort -@ 40 >pacbio.bam
+
+##/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools index pacbio.bam -@ 40
+
+## samtools flagstat
+
+purge_haplotigs hist -b pacbio.bam -g DDM.hifi_assembled.fasta  -t 60
+
+purge_haplotigs cov -i pacbio.bam.gencov -o coverage_stats.csv -l 7 -m 42 -h 140 -j 60 -s 60
+purge_haplotigs purge -g asm.np2.fa -c coverage_stats.csv -b pacbio.bam -t 60  -a 70 -d
+
+##2715218693bp  578 contigs
+##C:99.3%[S:83.3%,D:16.0%],F:0.2%,M:0.5%,n:425
+
+##重复太高，在purge_haplotigs的基础上使用purge_dups
+cd /home/lx_sky6/yt/0720_DDM_genome/3-purge_haplotigs/1-purge_dups
+##2356215992bp 538 contigs
+##C:97.2%[S:87.8%,D:9.4%],F:0.2%,M:2.6%,n:425
+
+
+##juicer
+mkdir fastq 1-genome 2-restriction_sites
+export PATH=/home/lx_sky6/software/miniconda3/bin:$PATH
+
+cd fastq
+ln -s /data/0.user_data/lx_sky6/yt/DDM_hic/Unknown_BL070-05H0001_good_1.fq.gz ./Unknown_BL070-05H0001_good_R1.fastq.gz
+
+ln -s /data/0.user_data/lx_sky6/yt/DDM_hic/Unknown_BL070-05H0001_good_2.fq.gz ./Unknown_BL070-05H0001_good_R2.fastq.gz
+
+cd 1-genome
+ln -s ../../../4-nextpolish2/asm.np2.fa .
+bwa index asm.np2.fa
+cd ..
+python /home/lx_sky6/software/juicer-1.6/misc/generate_site_positions.py HindIII hic ../1-genome/asm.np2.fa
+awk 'BEGIN{OFS="\t"}{print $1, $NF}' hic_HindIII.txt > hic.chrom.sizes
+
+cd /home/lx_sky6/yt/0720_DDM_genome/5-chromosome/juicer/2-restriction_sites
+bash /home/lx_sky6/software/juicer-1.6/scripts/juicer.sh -s HindIII -z /home/lx_sky6/yt/0720_DDM_genome/5-chromosome/juicer/1-genome/asm.np2.fa  -y /home/lx_sky6/yt/0720_DDM_genome/5-chromosome/juicer/2-restriction_sites/hic_HindIII.txt -p /home/lx_sky6/yt/0720_DDM_genome/5-chromosome/juicer/2-restriction_sites/hic.chrom.sizes -d /home/lx_sky6/yt/0720_DDM_genome/5-chromosome/juicer -D /home/lx_sky6/software/juicer-1.6/ -t 80
+###结果在aligned目录下的merged_nodups.txt
+
+##juicerbox调整
+cd /home/lx_sky6/yt/0720_DDM_genome/5-chromosome/3ddna/1-review
+bash /home/lx_sky6/software/3d-dna-201008/run-asm-pipeline-post-review.sh --sort-output -r ./asm.np2.0.review4.assembly /home/lx_sky6/yt/0720_DDM_genome/5-chromosome/juicer/1-genome/asm.np2.fa /home/lx_sky6/yt/0720_DDM_genome/5-chromosome/juicer/aligned/merged_nodups.txt
+
+
+
+
+
+
+##get the final genome
+
+mkdir 7-genome_stastics
+export PATH=/home/lx_sky6/software/miniconda3/envs/busco5/bin/:$PATH
+sortbyname.sh in=genome_HiC.fasta out=temp1.fa length descending
+seqkit grep -f Chr.id temp1.fa >Chr_temp.fa
+cat Chr_temp.fa | awk '/^>/{print ">Chr" ++i; next}{print}' | seqkit seq -u -w 0 | seqkit replace -p .+ -r "Chr{nr}" --nr-width 3 >Chr.fa
+seqkit grep -v -f Chr.id temp1.fa >HiC_scaffold.fa
+cat HiC_scaffold.fa | awk '/^>/{print ">Scaffold" ++i; next}{print}' | seqkit seq -u -w 0 | seqkit replace -p .+ -r "Scaffold{nr}" --nr-width 3 >scaffold.fa
+cat Chr.fa scaffold.fa >>genome.Androsace_tapete.fa
+
+
+##统计组装结果
+##计算平均测序深度
+/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools depth pacbio.bam > pacbio_depth.txt
+cat pacbio_depth.txt|awk '{sum+=$3} END { print "Average = "sum/NR}'
+
+
+##EDTA
+
+##EDTA结果softmasked
+cd /home/lx_sky6/yt/0720_DDM_genome/8-repeats
+perl /home/lx_sky6/software/miniconda3/envs/yt_EDTA/share/EDTA/util/make_masked.pl -genome ../genome.Androsace_tapete.fa -hardmask 0 -t 30 -rmout 1-EDTA/genome.fa.mod.EDTA.anno/genome.fa.mod.EDTA.TEanno.out
+##会在genome.Androsace_tapete.fa文件所在位置生成genome.Androsace_tapete.fa.new.masked，既为softmasked之后的结果。该结果用于后续注释。
+
+
+
+
+##braker2注释
+
+##trinity进行无参考组装
+#!/bin/bash
+#PBS -l nodes=1:ppn=30
+#PBS -l walltime=9999:00:00
+
+cd /home/lx_sky6/yt/0720_DDM_genome/9-braker/1-Trinity
+export PATH=/home/lx_sky6/software/miniconda3/envs/rna_fmj/bin/:$PATH
+Trinity --seqType fq --max_memory 100G --left /data/0.user_data/lx_sky6/yt/GJ_DDM_RNA/rawdata/DDM_left.fq.gz --right  /data/0.user_data/lx_sky6/yt/GJ_DDM_RNA/rawdata/DDM_right.fq.gz  --CPU 60
+
+##修改里面的分隔符即可 :("_i")分隔符,提取最长转录本
+python extract.py
+
+##去冗余
+cd-hit-est -i longest.fasta -o  cdhit.fa -T 20 -M 10000
+##去掉i之后的字符
+sed -i 's/_i.*//g' cdhit.fasta
+
+##这里还需要在提取一下最长转录本，因为相同的
+TRINITY_DN15608_c0_g2
+TRINITY_DN15608_c0_g2
+##
+input_file = "cdhit.fasta"  # 输入的FASTA文件
+output_file = "temp.fasta"  # 输出的FASTA文件
+##
+mv temp.fasta Trinity.final.fasta
+rm cd-hit.clustr
+
+
+
+##pasa整合
+cd /home/lx_sky6/yt/0720_DDM_genome/9-braker/4-pasa
+##记得在alignAssembly.config文件中希写入DATABASE=/home/lx_sky6/yt/soft/miniconda3/envs/pasa/opt/pasa-2.5.3/sqlite/Atap_trinity.sqlite数据库的名字
+export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/pasa/bin:$PATH
+ln -s ../../genome.Androsace_tapete.fa ./genome.fa
+/home/lx_sky6/yt/soft/miniconda3/envs/pasa/opt/pasa-2.5.3/Launch_PASA_pipeline.pl -c alignAssembly.config -C -R -g ./genome.fa  -t ../1-Trinity/Trinity.final.fasta --ALIGNERS blat
+
+##结果
+database.sqlite.pasa_assemblies_described.txt
+database.sqlite.pasa_assemblies.gff3
+database.sqlite.pasa_assemblies.gtf
+database.sqlite.pasa_assemblies.bed
+##其中gff3格式用于后续的分析。
+
+##pasa2
+加入CZYF的转录组结果
+cd /home/lx_sky6/yt/0720_DDM_genome/9-braker/4-pasa2
+cp /home/lx_sky6/yt/0424_all_DZZW_Transcripts/dzddm.fa ./CZYF.trinity.fa
+sed -i 's/>/>C_/g' CZYF.trinity.fa
+cat CZYF.trinity.fa Trinity.final.fasta >all.Trinity.fa
+ln -s ../../genome.Androsace_tapete.fa ./genome.fa
+/home/lx_sky6/yt/soft/miniconda3/envs/pasa/opt/pasa-2.5.3/Launch_PASA_pipeline.pl -c alignAssembly.config -C -R -g ./genome.fa  -t all.Trinity.fa --ALIGNERS blat,gmap
+
+
+
+##stringtie进行有参考组装
+#!/bin/bash
+#PBS -l nodes=1:ppn=30
+#PBS -l walltime=9999:00:00
+
+cd /home/lx_sky6/yt/0720_DDM_genome/9-braker/Stringtie
+export PATH=/home/lx_sky6/software/miniconda3/bin/:$PATH
+hisat2-build -p 60 genome.fa genomehisat2  -x genome -p 60 -1 /data/0.user_data/lx_sky6/yt/GJ_DDM_RNA/rawdata/DDM_left.fq.gz -2 /data/0.user_data/lx_sky6/yt/GJ_DDM_RNA/rawdata/DDM_right.fq.gz |/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools sort -m 10G -@ 10  > hebing.rna.bam
+##/home/lx_sky6/software/miniconda3/envs/yt/bin/samtools  flagstat hebing.rna.bam > hebing.rna.stat
+/home/lx_sky6/yt/soft/stringtie-2.1.3.Linux_x86_64/stringtie hening.rna.bam -o hening.stringtie.gtf  -p 60 -l Atap_trans
+gffread -w hebing.trans.stringtie.fa -g ./genome.fa hebing.stringtie.gtf
+
+export PATH=/home/lx_sky6/software/miniconda3/envs/py_36/bin:$PATH
+perl /home/lx_sky6/yt/script/perl-master/cufflinks_gtf_to_alignment_gff3.pl hebing.stringtie.gtf  >hebing.stringtie.gff3
+
+```
+##对于后续的EvidenceModeler而言，它不需要UTR信息，只需要编码区CDS，需要用TransDecoder进行编码区预测
+/home/lx_sky6/yt/0720_DDM_genome/9-braker/2-Stringtie/TransDecoder
+
+TransDecoder.LongOrfs -t ../hebing.trans.stringtie.fa
+##结合swiss和pfam数据库
+diamond blastp --query hebing.trans.stringtie.fa.transdecoder_dir/longest_orfs.pep --db /home/lx_sky6/yt/database/uniprot_sport/uniprot_sprot --max-target-seqs 1 --outfmt 6 --evalue 1e-5 --threads 20 >hebing.trans.stringtie.fa.transdecoder_dir/longest_orfs.pep.blastp.outfmt6
+nohup hmmscan --cpu 30  --domtblout hebing.trans.stringtie.fa.transdecoder_dir/longest_orfs.pep.pfam.domtblout  /home/lx_sky6/yt/database/Pfam/Pfam-A.hmm hebing.trans.stringtie.fa.transdecoder_dir/longest_orfs.pep  &
+
+TransDecoder.Predict -t  ../hebing.trans.stringtie.fa  --retain_pfam_hits hebing.trans.stringtie.fa.transdecoder_dir/longest_orfs.pep.pfam.domtblout --retain_blastp_hits  hebing.trans.stringtie.fa.transdecoder_dir/longest_orfs.pep.blastp.outfmt6
+
+cdna_alignment_orf_to_genome_orf.pl hebing.trans.stringtie.fa.transdecoder.gff3  ../hebing.stringtie.gff3 ../hebing.trans.stringtie.fa > hebing.trans.stringtie.fa.transdecoder.genome.gff3
+##hebing.trans.stringtie.fa.transdecoder.genome.gff3给evm整合
+```
+##用下面替代
+sed -i 's/trans./trans_/g' hebing.trans.stringtie.fa
+python extract.py ##(用.分割)
+##提取最长转录本
+cd TransDecoder2
+TransDecoder.LongOrfs -t ../longest.fasta
+##再次取最长转录本
+diamond blastp --query longest.fasta.transdecoder_dir/longest_orfs.pep --db /home/lx_sky6/yt/database/uniprot_sport/uniprot_sprot --max-target-seqs 1 --outfmt 6 --evalue 1e-5 --threads 20 >longest.fasta.transdecoder_dir/longest_orfs.pep.blastp.outfmt6
+
+nohup hmmscan --cpu 30  --domtblout longest.fasta.transdecoder_dir/longest_orfs.pep.pfam.domtblout  /home/lx_sky6/yt/database/Pfam/Pfam-A.hmm longest.fasta.transdecoder_dir/longest_orfs.pep &
+
+##3. 进一步筛选ORF
+TransDecoder.Predict -t  ../longest.fasta   --retain_pfam_hits  longest.fasta.transdecoder_dir/longest_orfs.pep.pfam.domtblout  --retain_blastp_hits  longest.fasta.transdecoder_dir/longest_orfs.pep.blastp.outfmt6
+
+##生成四个文件
+longest.fa.transdecoder.bed
+longest.fa.transdecoder.cds
+longest.fa.transdecoder.gff3
+longest.fa.transdecoder.pep
+
+##去除可变剪切
+python extract.py ##分隔符为".p"
+input_file = "longest.fa.transdecoder.pep" ##输入文件
+output_file = "longest.fa.transdecoder.final.pep" ##输出文件
+
+cdna_alignment_orf_to_genome_orf.pl hebing.trans.stringtie.fa.transdecoder.gff3  ../hebing.stringtie.gff3 ../hebing.trans.stringtie.fa > hebing.trans.stringtie.fa.transdecoder.genome.gff3
+
+
+
+
+
+##https://www.genomedb.org.cn/taxon/homosearch这个网站选择近缘物种
+##gth（genomethreader）获取同源蛋白的gff3{跑之前把pep中的*和.删除} 
+##处理gff给evm整合 (修改脚本中lib的路径"/home/lx_sky6/software/miniconda3/envs/py_36/lib/")
+cd /home/lx_sky6/yt/0720_GJ_genome/10-evm2/1-gth
+##export PATH=/home/lx_sky6/software/miniconda3/bin:$PATH
+export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/gth/bin:$PATH
+ln -s /home/lx_sky6/yt/0720_DDM_genome/genome.Androsace_tapete.fa.new.masked ./genome.masked
+
+gth -genomic ./genome.masked -protein 4s.pep.fa -intermediate -gff3out > protein_alignments.gff3
+perl /home/lx_sky6/yt/soft/EVidenceModeler/EvmUtils/misc/genomeThreader_to_evm_gff3.pl /home/lx_sky6/yt/0720_GJ_genome/10-evm2/1-gth/protein_alignments.gff3 ./gth_alignments.gff3
+
+perl /home/lx_sky6/software/miniconda3/envs/pasa/opt/evidencemodeler-1.1.1/EvmUtils/homolog_change_gff3.pl protein_alignments2.gff > protein_alignments3.gff
+
+
+
+##braker训练
+##用edta的结果屏蔽基因组
+export PATH=/home/lx_sky6/yt/micromamba/envs/braker3/bin/:$PATH
+cd /home/lx_sky6/yt/0720_GJ_genome/9-braker2/
+
+/home/lx_sky6/yt/micromamba/envs/braker3/bin/braker.pl --AUGUSTUS_BIN_PATH=/home/lx_sky6/yt/micromamba/envs/braker3/bin/ --AUGUSTUS_SCRIPTS_PATH=/home/lx_sky6/yt/micromamba/envs/braker3/bin/ --AUGUSTUS_CONFIG_PATH=/home/lx_sky6/yt/micromamba/envs/braker3/config/  --CDBTOOLS_PATH=/home/lx_sky6/yt/soft/cdbfasta-master/ --PROTHINT_PATH=/home/lx_sky6/software/genemark/ProtHint/bin/ --cores 48 --species=Androsace_tapete --genome=genome.fa.masked --softmasking --bam=/home/lx_sky6/yt/0720_DDM_genome/9-braker/2-Stringtie/hebing.rna.bam  --prot_seq=4s.pep.fa --etpmode --gff3
+##braker.gff给maker
+##augustus.hints.gff3和GeneMark-ES/genemark.gtf进一步处理给evm整合
+
+
+
+##EVM整合
+###1. braker2的结果
+##export PATH=/home/lx_sky6/software/miniconda3/envs/py_36/bin:$PATH
+perl /home/lx_sky6/yt/soft/EVidenceModeler/EvmUtils/misc/augustus_GFF3_to_EVM_GFF3.pl ../9-braker/braker/augustus.hints.gff3 >evm_augustus.gff3
+perl /home/lx_sky6/yt/soft/EVidenceModeler/EvmUtils/misc/GeneMarkHMM_GTF_to_EVM_GFF3.pl ../9-braker/braker/GeneMark-ES/genemark.gtf >evm_genemark.gff3
+cat evm_augustus.gff3 evm_genemark.gff3 hebing.trans.stringtie.fa.transdecoder.genome.gff3  > evm_abinitio.gff3
+
+##2. gth的结果
+cp /home/lx_sky6/yt/0720_DDM_genome/9-braker/3-gth/protein_alignments3.gff ./protein_alignments.gff3
+
+##3. pasa结果
+cp /home/lx_sky6/yt/0720_DDM_genome/9-braker/4-pasa2/Atap_all_trinity.sqlite.pasa_assemblies.gff3  ./transcript_alignments.gff3
+
+##4. stingtie结果
+###(samtools merge -@ 28 merged.bam `ls *bam`)
+cp ../9-braker/2-Stringtie/TransDecoder/hebing.trans.stringtie.fa.transdecoder.genome.gff3 .
+
+```{weights.txt}
+ABINITIO_PREDICTION     Augustus        4
+ABINITIO_PREDICTION     GeneMark.hmm    4
+PROTEIN nucleotide_to_protein_match     4
+OTHER_PREDICTION        transdecoder    9
+TRANSCRIPT      assembler-Atap_all_trinity.sqlite       10
+```
+```
+cd /home/lx_sky6/yt/0720_DDM_genome/10-EVM
+export PATH=/home/lx_sky6/software/miniconda3/bin:$PATH
+export PATH=/home/lx_sky6/software/miniconda3/envs/py_36/bin:$PATH
+export PATH=/home/lx_sky6/software/miniconda3/envs/pasa/bin:$PATH
+
+/home/lx_sky6/software/miniconda3/envs/pasa/opt/evidencemodeler-1.1.1/EvmUtils/partition_EVM_inputs.pl --genome genome.Androsace_tapete.fa  --gene_predictions evm_abinitio.gff3 --transcript_alignments transcript_alignments.gff3 --protein_alignments protein_alignments.gff3 --segmentSize 100000 --overlapSize 10000 --partition_listing partitions_list.out
+
+/home/lx_sky6/software/miniconda3/envs/pasa/opt/evidencemodeler-1.1.1/EvmUtils/write_EVM_commands.pl --genome genome.Androsace_tapete.fa --weights /home/lx_sky6/yt/0720_DDM_genome/10-EVM/weights.txt --gene_predictions evm_abinitio.gff3  --protein_alignments protein_alignments.gff3 --transcript_alignments transcript_alignments.gff3 --output_file_name evm.out  --partitions partitions_list.out >  commands.list
+
+
+/home/lx_sky6/software/miniconda3/envs/pasa/opt/evidencemodeler-1.1.1/EvmUtils/execute_EVM_commands.pl commands.list | tee run.log
+
+/home/lx_sky6/software/miniconda3/envs/pasa/opt/evidencemodeler-1.1.1/EvmUtils/recombine_EVM_partial_outputs.pl --partitions partitions_list.out --output_file_name evm.out
+
+/home/lx_sky6/software/miniconda3/envs/pasa/opt/evidencemodeler-1.1.1/EvmUtils/convert_EVM_outputs_to_GFF3.pl  --partitions partitions_list.out --output evm.out  --genome genome.Androsace_tapete.fa
+find . -regex ".*evm.out.gff3" -exec cat {} \; | bedtools sort -i - > EVM.all.gff
+```
+
+##maker
+##第一步先把repeats的gff转成maker的格式
+cd ~/yt/0720_DDM_genome/8-repeats/1-EDTA/genome.fa.mod.EDTA.anno/tmp
+perl /home/lx_sky6/software/RepeatMasker/util/rmOutToGFF3.pl  ../genome.fa.mod.out > repeats.gff
+perl /home/lx_sky6/software/RepeatMasker/util/buildSummary.pl ../genome.fa.mod.out > repeats.summary
+cat repeats.gff | grep -v -e "Satellite" -e ")n" -e "-rich" | perl -ane '$id; if(!/^\#/){@F = split(/\t/, $_); chomp $F[-1];$id++; $F[-1] .= "\;ID=$id"; $_ = join("\t", @F)."\n"} print $_' > repeats.reformat.gff
+
+cd /home/lx_sky6/yt/0720_DDM_genome/10-maker
+cp ~/yt/0720_DDM_genome/8-repeats/1-EDTA/genome.fa.mod.EDTA.anno/tmp/repeats.reformat.gff .
+
+##蛋白去冗余
+cd-hit -i 4s.pep.fa -o 4s.pep.fasta -c 0.99 -n 5 -M 28000 -d 0 -T 30
+
+##braker的结果转成gff
+/home/lx_sky6/software/miniconda3/envs/braker2/bin/gtf2gff.pl braker.gtf --out=braker2.gff3 --gff3
+
+
+##单节点node8
+/home/lx_sky6/yt/0720_DDM_genome/10-maker2
+##mpich
+/home/lx_sky6/yt/0720_DDM_genome/10-maker
+
+##重跑braker2
+/home/lx_sky6/yt/0720_DDM_genome/9-braker2/braker
+
+##利用重跑的braker2结果重跑evm
+/home/lx_sky6/yt/0720_DDM_genome/10-EVM2
+##重新去除冗余预测还没做完，等hmmsearch结果
+/home/lx_sky6/yt/0720_DDM_genome/9-braker/2-Stringtie/TransDecoder2
+
+
+
+##gemoma(node8)
+##/~/yt/soft/miniconda3/envs/gemoma/bin环境
+nohup java -jar GeMoMa-1.9.jar CLI GeMoMaPipeline threads=30  GeMoMa.Score=ReAlign AnnotationFinalizer.r=NO o=true p=false tblastn=true outdir=/home/lx_sky6/yt/soft/miniconda3/envs/gemoma/share/gemoma-1.9-0/Atap_Gemoma  t=/home/lx_sky6/yt/0720_DDM_genome/genome.Androsace_tapete.fa s=own i=Aegiceras_corniculatum  a=/home/lx_sky6/yt/0720_DDM_genome/00-annotation/Aegiceras_corniculatum/THS.gff3 g=/home/lx_sky6/yt/0720_DDM_genome/00-annotation/Aegiceras_corniculatum/THS.scaffold.fasta s=own i=Diospyros_lotus a=/home/lx_sky6/yt/database/Diospyros_lotus/genomic.gff g=/home/lx_sky6/yt/database/Diospyros_lotus/GCF_014633365.1_ASM1463336v1_genomic.fna  &
+
+perl /home/lx_sky6/yt/soft/EVidenceModeler/EvmUtils/misc/GeMoMa_gff_to_gff3.pl  /home/lx_sky6/yt/soft/miniconda3/envs/gemoma/share/gemoma-1.9-0/Atap_Gemoma final_annotation.gff  >Atap_Gemoma2evm.gff3
+
+##gemoma+rna (node5)
+##要先创建输出的文件夹Atap_RNA_Gemoma
+nohup java -jar GeMoMa-1.9.jar CLI GeMoMaPipeline threads=30  GeMoMa.Score=ReAlign AnnotationFinalizer.r=NO o=true p=false tblastn=true r=MAPPED ERE.s=FR_UNSTRANDED ERE.m=/home/lx_sky6/yt/0720_DDM_genome/9-braker/2-Stringtie/hebing.rna.bam ERE.c=true outdir=/home/lx_sky6/yt/soft/miniconda3/envs/gemoma/share/gemoma-1.9-0/Atap_RNA_Gemoma  t=/home/lx_sky6/yt/0720_DDM_genome/genome.Androsace_tapete.fa s=own i=Aegiceras_corniculatum  a=/home/lx_sky6/yt/0720_DDM_genome/00-annotation/Aegiceras_corniculatum/THS.gff3 g=/home/lx_sky6/yt/0720_DDM_genome/00-annotation/Aegiceras_corniculatum/THS.scaffold.fasta s=own i=Diospyros_lotus a=/home/lx_sky6/yt/database/Diospyros_lotus/genomic.gff g=/home/lx_sky6/yt/database/Diospyros_lotus/GCF_014633365.1_ASM1463336v1_genomic.fna 1>>Atap_RNA_Gemoma.log 2>&1 &
+
+
+##exonerate(node4)
+cd /home/lx_sky6/yt/0720_DDM_genome/9-braker3/2-exonerate
+export PATH=/home/lx_sky6/software/miniconda3/bin/:$PATH
+for id in $(cat ../list); do exonerate -q /home/lx_sky6/yt/0720_DDM_genome/9-braker3/4s.pep.fasta -t $id.fasta --model protein2genome --bestn 1 --showtargetgff --showalignment no >$id.gff; done
+
+##/home/lx_sky6/yt/soft/EVidenceModeler/EvmUtils/misc/GeMoMa_gff_to_gff3.pl final_annotation.gff >gemoma2evm.gff
+
+
+
+
+
+
+
+##chenlianfu
+##1.genewise
+##脚本/home/lx_sky6/yt/script/chenlianfu/geta/
+export PATH=/home/lx_sky6/software/miniconda3/envs/yt/bin/:$PATH
+cd /home/lx_sky6/yt/0720_DDM_genome/9-braker3/3-genewise
+/home/lx_sky6/yt/script/chenlianfu/geta/bin/homolog_genewise --cpu 40 --coverage_ratio 0.4 --evalue 1e-10 --max_intron_length 20000 4s.pep.fasta genome.Androsace_tapete.fa
+
+/home/lx_sky6/yt/script/chenlianfu/geta/bin/homolog_genewiseGFF2GFF3 --genome genome.Androsace_tapete.fa --min_score 15 --gene_prefix genewise genewise.gff > genewise.gff3 2> gene_id.with_stop_codon.list
+
+
+##trinity+pasa
+##/home/lx_sky6/yt/database/NCBI/contaminantshm_microbes.fa
+##2.1 trinity组装
+
+##2.3 pasa (pasa环境下)
+cd ~/yt/0720_DDM_genome/9-braker3/5-pasa
+export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/pasa/bin:$PATH
+
+/home/lx_sky6/yt/soft/miniconda3/envs/pasa/opt/pasa-2.5.3/Launch_PASA_pipeline.pl -c alignAssembly.config -C -R -g ./genome.fa  -t trinity_out_dir.Trinity.fasta --CPU 40 --stringent_alignment_overlap 30.0  --MAX_INTRON_LENGTH 20000 --TRANSDECODER  --ALIGNERS blat
+
+# 构建综合转录组数据库
+/home/lx_sky6/yt/soft/miniconda3/envs/pasa/opt/pasa-2.5.3/scripts/build_comprehensive_transcriptome.dbi  -c alignAssembly.config -t  trinity_out_dir.Trinity.fasta
+
+# ORF预测和基因预测
+cd ORF && cd ORF
+/home/lx_sky6/yt/soft/miniconda3/envs/pasa/opt/pasa-2.5.3/scripts/pasa_asmbls_to_training_set.dbi --pasa_transcripts_fasta  ../Atap_chenlianfu.sqlite.assemblies.fasta --pasa_transcripts_gff3  ../Atap_chenlianfu.sqlite.pasa_assemblies.gff3
+ln -s Atap_trinity.sqlite.assemblies.fasta.transdecoder.genome.gff3 pasa.gff3
+
+# 提取完好的基因模型
+geneModels2AugusutsTrainingInput --cpu 20 --min_evalue 1e-9 --min_identity 0.7 --min_coverage_ratio 0.7 --min_cds_num 1 --min_cds_length 150 --min_cds_exon_ratio 0.4 --keep_ratio_for_excluding_too_long_gene 0.99 pasa.gff3 genome.fa
+# out.filter1.gff3是去冗余后的基因模型；out.filter2.gff3是完整的基因模型。这些基因模型可以用于其它 ab initio 基因预测软件的 HMM trainning 。
+
+##3. augustus
+cd /home/lx_sky6/yt/0720_DDM_genome/9-braker3/6-augustus
+ln -s ../../genome.Androsace_tapete.fa ./genome.fa
+# 对pasa.gff3中添加基因的完整性信息(export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/pasa/bin:$PATH环境)
+GFF3Clear --gene_prefix pasa --genome genome.fa ../5-pasa/pasa.gff3 > pasa.gff3
+
+# 整合PASA和genewise的基因预测结果 (需要转录本预测结果GFF3文件第9列含有Integrity信息)
+paraCombineGeneModels /dev/null pasa.gff3 ../3-genewise/genewise.gff3 /dev/null
+##注意，这里要删掉pasa.gff3前面的Delete gene GENE.asmbl_10004~~asmbl_10004.p1, for its CDS coverage ratio with gene GENE.asmbl_2058~~asmbl_2058.p1 is: 1 > 0.3这些行，只保留gff3格式的内容
+
+
+# 提取完好的基因模型
+geneModels2AugusutsTrainingInput --cpu 20 --min_evalue 1e-9 --min_identity 0.7 --min_coverage_ratio 0.7 --min_cds_num 1 --min_cds_length 450 --min_cds_exon_ratio 0.4 --keep_ratio_for_excluding_too_long_gene 0.99 --out_prefix ati combine.1.gff3 genome.fa
+# real	0m44.092s
+# user	3m35.421s
+# sys	0m30.430s
+# ati.filter1.gff3是去冗余后的基因模型；ati.filter2.gff3是完整的基因模型。这些基因模型可以用于其它 ab initio 基因预测软件的 HMM trainning。
+
+# 利用已有的准确的基因模型进行HMM Training
+# 手动分步运行
+# 将 GFF3 文件转换为 GeneBank 格式
+/home/lx_sky6/yt/micromamba/envs/braker3/bin/gff2gbSmallDNA.pl ati.filter2.gff3 genome.fa 2000 genes.raw.gb
+
+### 去除错误的基因
+cd /home/lx_sky6/yt/0720_DDM_genome/9-braker3/6-augustus/1-train
+##export PATH=/home/lx_sky6/yt/micromamba/envs/braker3/bin/:$PATH
+
+new_species.pl --AUGUSTUS_CONFIG_PATH=/home/lx_sky6/yt/micromamba/envs/braker3/config/ --species=for_bad_genes_removing ##这条命令会在AUGUSTUS_CONFIG_PATH指定的位置建立一系列文件和文件夹
+etraining --AUGUSTUS_CONFIG_PATH=/home/lx_sky6/yt/micromamba/envs/braker3/config/ --species=for_bad_genes_removing --stopCodonExcludedFromCDS=false ../genes.raw.gb 2> train.err
+cat train.err | perl -pe 's/.*in sequence (\S+): .*/$1/' > badgenes.lst
+/home/lx_sky6/yt/micromamba/envs/braker3/bin/filterGenes.pl badgenes.lst ../genes.raw.gb > genes.gb
+##genes.raw.gb :1171
+##genes.gb :1114
+
+/home/lx_sky6/yt/micromamba/envs/braker3/bin/randomSplit.pl genes.gb 200 ##200拿来检测，剩下1114-200用来train(这里要保证检测的基因数量足够大，这里我建议300)
+
+/home/lx_sky6/yt/micromamba/envs/braker3/bin/new_species.pl --AUGUSTUS_CONFIG_PATH=/home/lx_sky6/yt/micromamba/envs/braker3/config/  --species=Androsace_tapete
+##第一次训练
+/home/lx_sky6/yt/micromamba/envs/braker3/bin/etraining --AUGUSTUS_CONFIG_PATH=/home/lx_sky6/yt/micromamba/envs/braker3/config/  --species=Androsace_tapete genes.gb.train > train.out
+perl -e 'open IN, "train.out"; while (<IN>) { $tag = $1 if m/tag:.*\((.*)\)/; $taa = $1 if m/taa:.*\((.*)\)/; $tga = $1 if m/tga:.*\((.*)\)/; } while (<>) { s#/Constant/amberprob.*#/Constant/amberprob                   $tag#; s#/Constant/ochreprob.*#/Constant/ochreprob                   $taa#; s#/Constant/opalprob.*#/Constant/opalprob                    $tga#; print }' /home/lx_sky6/yt/micromamba/envs/braker3/config/species/Androsace_tapete/Androsace_tapete_parameters.cfg > 11
+cp 11 /home/lx_sky6/yt/micromamba/envs/braker3/config/species/Androsace_tapete/Androsace_tapete_parameters.cfg
+
+##注意
+##stopCodonExcludedFromCDS false # make this 'true' if the CDS does not include the stop codon (training and prediction) ##这个参数有人建议打开有人建议不打开，看自己
+
+augustus --AUGUSTUS_CONFIG_PATH=/home/lx_sky6/yt/micromamba/envs/braker3/config/ --species=Androsace_tapete genes.gb.test | tee firsttest.out
+
+##grep -A 22 Evaluation firsttest.out ##查看第一次Trainning的效果
+```
+                 | sensitivity | specificity |
+---------------------------------------------|
+nucleotide level |       0.943 |       0.732 |
+---------------------------------------------/
+
+----------------------------------------------------------------------------------------------------------\
+           |  #pred |  #anno |      |    FP = false pos. |    FN = false neg. |             |             |
+           | total/ | total/ |   TP |--------------------|--------------------| sensitivity | specificity |
+           | unique | unique |      | part | ovlp | wrng | part | ovlp | wrng |             |             |
+----------------------------------------------------------------------------------------------------------|
+           |        |        |      |                684 |                413 |             |             |
+exon level |   1708 |   1437 | 1024 | ------------------ | ------------------ |       0.713 |         0.6 |
+           |   1708 |   1437 |      |  277 |   20 |  387 |  278 |   23 |  112 |             |             |
+----------------------------------------------------------------------------------------------------------/
+
+----------------------------------------------------------------------------\
+transcript | #pred | #anno |   TP |   FP |   FN | sensitivity | specificity |
+----------------------------------------------------------------------------|
+gene level |   447 |   300 |  106 |  341 |  194 |       0.353 |       0.237 |
+```
+
+
+# 使用optimize_augustus.pl进行循环training找最优参数
+# genes.gb.train中包含914个基因模型。对其再次进行分割，取其中 600 个基因模型用于对HMM模型参数进行优化时的准确性检测，剩下314个仅加入到training的过程中。本次优化过程如下：对某一个参数进行优化的时候，将600个基因模型随机分成10份，每份的基因模型数目为60个；取其中8份的基因模型和480个基因模型用于etraining，再使用剩下的2份基因模型进行准确性检测；总共有10份数据，这10份数据并行化运行，得到10个准确性检测值，取其均值用于参数的优化。
+# 因此，为了能更准确快速的进行HMM参数文件优化，则需要注意两点：（1）根据计算资源确定并行数。当然，并行数越大，则准确性检测的值更准确。（2）用于准确性检测的基因模型数目。该数目除以并行数的值不要大于100，否则，每次准确性检测耗时会很长。当然，用于准确性检测的基因模型数目除以并行数的值越大，则准确性检测的值更准确。这个需要在准确性和耗时中权衡该值，推荐50-100。
+# 若用于training的基因模型数目很多，比如有4500个；同时计算资源达80线程。则可以设置：先将4500个基因模型分成200和4300个，其中200个用于参数文件的准确性检测；然后再将4300个分成300和4000个，在优化参数过程中，设置并行化数80，这4000个基因模型用于training和准确性检测（并行化的每个线程中随机从4000个基因中取50个用于准确性检测），而这300个仅用于training。
+
+randomSplit.pl genes.gb.train 200
+ln -s genes.gb.train.test training.gb.onlytrain
+	
+
+# accuracy value = (3*nucleotide_sensitivity + 2*nucleotide_specificity + 4*exon_sensitivity + 3*exon_specificity + 2*gene_sensitivity + 1*gene_specificity)/15
+# Commonly observed values at this position range from 40 to 60 percent. If you obtain a very low value, this gives a strong indication that the obtained parameter set is not very useful for predicting genes accurately.
+##继续加rounds (如果range from 40 to 60 percent不在这范围，而是很低，比如0.2左右)
+optimize_augustus.pl --AUGUSTUS_CONFIG_PATH=/home/lx_sky6/yt/micromamba/envs/braker3/config/ --species=Androsace_tapete --rounds=5 --cpus=20 --kfold=20 --onlytrain=training.gb.onlytrain genes.gb.train.train > optimize.out 2> /dev/null
+
+# 第二次training (node5)
+etraining --AUGUSTUS_CONFIG_PATH=/home/lx_sky6/yt/micromamba/envs/braker3/config/  --species=Androsace_tapete genes.gb.train
+augustus --AUGUSTUS_CONFIG_PATH=/home/lx_sky6/yt/micromamba/envs/braker3/config/  --species=Androsace_tapete genes.gb.test | tee secondtest.out
+cd ..
+
+### 使用 RNA-seq 数据制作 hints 文件
+cd ~/yt/0720_DDM_genome/7-genome_stastics/RNA_map
+/home/lx_sky6/yt/micromamba/envs/braker3/bin/bam2hints --intronsonly --in=hebin.rna.bam --out=hints.gff
+
+cd ~/yt/0720_DDM_genome/9-braker3/6-augustus/augustus
+cp /home/lx_sky6/yt/0720_DDM_genome/7-genome_stastics/RNA_map/hints.gff .
+ln -s ../../../genome.Androsace_tapete.fa ./genome.fasta
+
+##注意，之前的augustus是用的mirmanba下的braker做的，这时候需要拷贝mircmanba环境下的species目录里面的Androsace_tapete到py_36环境下的species里面
+##在export PATH=/home/lx_sky6/software/miniconda3/envs/py_36/bin/:$PATH环境下运行
+##(node5)
+cp -r /home/lx_sky6/yt/micromamba/envs/braker3/config/species/Androsace_tapete/ /home/lx_sky6/software/miniconda3/envs/py_36/config/species/
+
+nohup augustus_para_with_hints.pl genome.fa ./hints.gff Androsace_tapete 30 > augustus.out & ##由于挂后台的，cp nohup.out augustus.out
+/home/lx_sky6/software/miniconda3/envs/augustus/bin/join_aug_pred.pl <augustus.out > augustus.gff3
+perl -p -i -e 's/\ttranscript\t/\tmRNA\t/' augustus.gff3
+gff3_clear.pl --prefix aug augustus.gff3 > aa
+perl -e 'while (<>) { if (m/\tCDS\t/) { print; s/CDS/exon/g; print; } else { print } }' aa > augustus.gff3
+rm aa
+##385030
+
+## 使用 GeneMark-ES/ET 进行基因预测(做完)
+cd /home/lx_sky6/yt/0720_DDM_genome/9-braker3/6-augustus/GeneMark/es
+ln -s ../../../../genome.Androsace_tapete.fa.new.masked genome.fa.masked
+gmes_petap.pl --sequence genome.fa.masked --ES  --cores 30
+/home/lx_sky6/yt/soft/miniconda3/envs/pasa/opt/pasa-2.5.3/misc_utilities/gtf_to_gff3_format.pl  genemark.gtf genome.fa.masked > genemark.gff3 ##(pasa环境下)
+gff3_clear.pl --prefix gmes genemark.gff3 > aa; mv aa ../genemarkES.gff3
+
+
+## 使用 MAKER 进行基因预测（做完）
+cd /home/lx_sky6/yt/0720_DDM_genome/9-braker3/maker/
+ln -s ../../../genome.Androsace_tapete.fa ./genome.fasta
+ln -s ../../4-Trinity/trinity_out_dir.Trinity.fasta ./trinity_out_dir.Trinity.fasta
+ln -s ../../4s.pep.fasta .
+perl -p -i -e 'if (m/^>/) { s/\s+.*/\n/; s/\./_/g; }' 4s.pep.fasta
+ln -s ../GeneMark/es/gmhmm.mod .
+##不要提供重复序列的gff，切记切记，提供taxon.repeatlib.fa给maker自己去屏蔽
+
+
+##这里把py_36环境下species目录下的Androsace_tapete替换掉mircmanba环境下species目录里面的Androsace_tapete，因为maker要调用这个环境下的augustus
+export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/maker/bin/:$PATH ##使用maker和mpiexec
+export PATH=/home/lx_sky6/yt/micromamba/envs/braker3/bin/:$PATH ##使用augustus
+
+mpiexec -n 30 /home/lx_sky6/yt/soft/maker/bin/maker 
+
+
+##大py_36环境
+gff3_merge -d genome.fa_master_datastore_index.log 
+grep -P "\tmaker\t" genome.fa.all.gff > genome.fa.maker.gff3
+gff3_clear.pl --prefix maker genome.fa.maker.gff3 > ./maker.gff3
+
+
+##EVM整合maker，braker等结果
+ln -s ../genome.Androsace_tapete.fa ./genome.fa
+####braker2
+/home/lx_sky6/yt/soft/EVidenceModeler/EvmUtils/misc/braker_GTF_to_EVM_GFF3.pl  ../9-braker/braker/braker.gtf >braker.gff
+gff3_clear.pl --prefix braker braker.gff > braker.gff3
+
+
+##augustus
+##bestGeneModels.pl ../augustus/augustus.gff3 | perl -pe 's/^\s*$//' > gene_predictions.gff3 ##太离谱，48万，所以还是用的braker3下面的augustus结果
+
+
+
+##genemark
+ln -s ../9-braker3/6-augustus/GeneMark/es/genemark.gff3 ./genemark-es.gff3
+##maker2
+ln -s ../9-braker3/maker/genome.fa.maker.output/maker.gff3 .
+###gene_predictions
+cat braker.gff3 augustus.gff3 genemark-et.gff3 maker.gff3 | perl -pe 's/^#.*//; s/^\s*$//' > gene_predictions.gff3
+
+##9-evm2
+##cat ../9-braker/braker/augustus.hints.gff3 ../9-braker3/6-augustus/GeneMark/es/genemark.gff3 ../9-braker3/maker/genome.fa.maker.output/maker.gff3 |perl -pe 's/^#.*//; s/^\s*$//' > gene_predictions.gff3
+
+####pasa
+cp ../9-braker3/5-pasa/Atap_chenlianfu.sqlite.pasa_assemblies.gff3 ./transcript_alignments.gff3
+perl -p -i -e 's/\t\S+/\tpasa_transcript_alignments/' transcript_alignments.gff3
+
+####genewise
+ln -s ../9-braker3/3-genewise/genewise.gff .
+perl -ne 'if (s/\tcds\t/\tprotein_match\t/) { @_ = split /\t/; my ($start, $end) = ($_[3], $_[4]); ($start, $end) = ($_[4], $_[3]) if $_[4] < $_[3]; ($_[3], $_[4]) = ($start, $end); print join "\t", @_; }' genewise.gff  | sort -k 1.1,1 -k 4.1n,4n > protein_alignments.gff3
+
+##snap
+##export PATH=/home/lx_sky6/software/miniconda3/envs/py_36/bin/$PATH
+/home/lx_sky6/yt/soft/EVM_r2012-06-25/OtherGeneFinderTrainingGuide/SNAP/SNAP_output_to_gff3.pl motified.zff genome.Androsace_tapete.fa > snap_out.gff3
+gff3_clear.pl --prefix snap snap_out.gff3 > aa; mv aa snap.gff3
+perl -p -i  -e 's/\t\S+/\tsnap/' snap.gff3
+
+
+##repeats
+perl -pe 's/.*Low_complexity.*//; s/.*Simple_repeat.*//; s/^#.*//; s/^\s*$//;' ../8-repeats/1-EDTA/genome.fa.mod.EDTA.TEanno.gff3 > genome.repeat.gff3
+
+
+echo -e "ABINITIO_PREDICTION\tAUGUSTUS\t1
+ABINITIO_PREDICTION\tGeneMark.hmm3\t1
+ABINITIO_PREDICTION\tmaker\t1
+PROTEIN\tGeneWise\t5
+TRANSCRIPT\tpasa_transcript_alignments\t10" > weights.txt
+
+# 将输入数据分隔成小份数据
+/opt/biosoft/EVidenceModeler-1.1.1/EvmUtils/partition_EVM_inputs.pl --genome genome.fasta --gene_predictions gene_predictions.gff3 --protein_alignments protein_alignments.gff3 --transcript_alignments transcript_alignments.gff3 --repeats genome.repeat.gff3 --segmentSize 500000 --overlapSize 10000 --partition_listing partitions_list.out
+
+# 对小份数据进行EVM并行运算
+/opt/biosoft/EVidenceModeler-1.1.1/EvmUtils/write_EVM_commands.pl --genome genome.fasta --gene_predictions gene_predictions.gff3 --protein_alignments protein_alignments.gff3 --transcript_alignments transcript_alignments.gff3 --repeats genome.repeat.gff3  --weights `pwd`/weights.txt --partitions partitions_list.out --output_file_name evm.out > commands.write_EVM_commands.list
+ParaFly -c commands.write_EVM_commands.list -CPU 40
+
+# 合并并行运算的结果并转换成GFF3格式
+/opt/biosoft/EVidenceModeler-1.1.1/EvmUtils/recombine_EVM_partial_outputs.pl --partitions partitions_list.out --output_file_name evm.out
+/opt/biosoft/EVidenceModeler-1.1.1/EvmUtils/convert_EVM_outputs_to_GFF3.pl --partitions partitions_list.out --output_file_name evm.out --genome genome.fasta
+
+cat */evm.out.gff3 > evm_out.gff3
+gff3_clear.pl --prefix evm evm_out.gff3 > evm.gff3
+cat transcript_alignments.gff3 protein_alignments.gff3 > evidence.gff3
+evm_genes_filtering.pl evm.gff3 evidence.gff3 0.3 genome.fasta 1e-6 0.3 8 > evm.filter.gff3
+
+
+
+
+##对evm的结果过滤看看（node5）（再跑）
+~/yt/0720_DDM_genome/10-EVM/filter
+perl -ne 'if (s/\tcds\t/\tprotein_match\t/) { @_ = split /\t/; my ($start, $end) = ($_[3], $_[4]); ($start, $end) = ($_[4], $_[3]) if $_[4] < $_[3]; ($_[3], $_[4]) = ($start, $end); print join "\t", @_; }' ../../9-braker3/3-genewise/genewise.gff | sort -k 1.1,1 -k 4.1n,4n > protein_alignments.gff3
+cp ../../9-braker3/5-pasa/Atap_chenlianfu.sqlite.pasa_assemblies.gff3 ./transcript_alignments.gff3
+perl -p -i -e 's/\t\S+/\tpasa_transcript_alignments/' transcript_alignments.gff3
+cat transcript_alignments.gff3 protein_alignments.gff3 > evidence.gff3
+ln -s ../genome.Androsace_tapete.fa ./genome.fasta
+nohup evm_genes_filtering.pl ../EVM.all.gff evidence.gff3 0.3 genome.fasta 1e-6 0.3 8 > evm.filter.gff3 &
+
+
+
+
+
+
+
+
+##orthofinder
+cd /home/lx_sky6/yt/0720_DDM_genome/12-orthofinder
+##export PATH=/home/lx_sky6/software/miniconda3/bin:$PATH
+
+for species in $(cat species.list); do cd-hit -i $species.faa -o 2-proteins/$species.faa -c 0.99 -n 5 -M 280000 -d 0 -T 32; done
+
+sed -i 's/\.$//g' 2-proteins/*faa && sed -i "s/*//g" 2-proteins/*faa && sed -i "s/ //g" 2-proteins/*faa
+rm *fa 2-proteins/*clstr
+export PATH=/home/lx_sky6/yt/soft/miniconda3/envs/orthofinder/bin/:$PATH
+
+orthofinder -f 2-proteins -t 60 -a 60 -S diamond -og 
+##orthofinder -f 2-proteins  -S diamond -M msa -T fasttree -t 60 -a 60
+
+
+cd tree/
+ls ../Results*/Single_Copy_Orthologue_Sequences/ | cut -d "/" -f 4 | sed "s/.fa//g" > loci.list ##220个单拷贝
+
+cd tree/0-raw/
+for loci in $(cat ../loci.list); do cat ../../Results_*/Single_Copy_Orthologue_Sequences/$loci.fa | seqkit seq -n | cut -d "-" -f 1 > t1; cat ../../Results_*/Single_Copy_Orthologue_Sequences/$loci.fa | seqkit seq -s -w 0 > t2; paste t1 t2 | seqkit tab2fx > $loci.fa; rm t1 t2; done
+#phylogenetic tree
+cd tree/
+mkdir 1-mafft 2-trim 3-symtest 4-ML
+#align the sequences
+for gene in $(sed -n '1,500p' loci.list); do /home/lx_sky6/software/miniconda3/envs/yt/bin/linsi --thread 24  0-raw/$gene.fa > 1-mafft/$gene.mafft.fa; done
+
+#trim the alignments
+cd 2-trim
+for gene in $(cat ../loci.list); do java -jar /home/lx_sky6/yt/soft/BMGE/bmge/BMGE-1.12/BMGE.jar -i ../1-mafft/$gene.mafft.fa -t AA -of $gene.fas >> ../log.trim; done
+perl /home/lx_sky6/software/FASconCAT-G/FASconCAT-G_v1.05.1.pl -s -l
+
+
+cd 3-symtest
+mv ../2-trim/FcC* ./
+iqtree -s FcC_supermatrix.fas -p FcC_supermatrix_partition.txt --symtest-remove-bad --symtest-pval 0.05 #stop the computation once the symtest finished, p-value can be 0.01-0.1
+cat FcC_supermatrix_partition.txt.bad.nex | grep "charset" | cut -d " " -f 4| sed "s/.aa//g" > symtest.loci.list
+#14 loci were removed and 133were left
+rm *gz
+
+
+##4-ML
+cd 4-ML/loci
+for loci in $(cat ../../3-symtest/symtest.loci.list); do cp ../../2-trim/$loci.fas ./; done
+perl /home/lx_sky6/software/FASconCAT-G/FASconCAT-G_v1.05.1.pl -s -l
+mv FcC* ../ && cd ..
+
+cd 5-mcmc
+for loci in $(cat ../loci.list); do readal -in ../2-trim/$loci.fas -out 0-phylip/$loci.phy -phylip3.2; done
+cat 0-phylip/*phy > input.phy
+
+
+(Cchi,((Vvin,((((Rwal,Rsac),(Rjup,Rcre)),Tpol),(Atha,(Pgra,Egra)))),Bsin));
+
+##cafe
+cd /home/lx_sky6/yt/0720_DDM_genome/13-cafe5
+cp ~/yt/0720_DDM_genome/12-orthofinder/tree/5-mcmc/run2/FigTree.tre .
+cp ../12-orthofinder/Results_Nov05/Orthogroups/Orthogroups.GeneCount.tsv .
+cat FigTree.tre|sed 's/\[[^]]\+\]//g'|awk -F "=" '/UTREE/{print $2}' >input.tree.nwk
+cat input.tree.nwk|sed -e 's/:/\n:/g' -e 's/\([),]\)/\n\1/g'|awk '{if($1~/:$/){printf ":"100*$2} else {printf $0}}' |sed 's/\s\+//g' >input.tree
+##处理Orthogroups.GeneCount.tsv
+awk 'OFS="\t" {$NF=""; print}' Orthogroups.GeneCount.tsv |awk '{print "(null)""\t"$0}'  > cafe.input.tsv
+sed -i '1s/(null)/Desc/g' cafe.input.tsv
+awk 'NR==1 || $3<100 && $4<100 && $5<100 && $6<100 && $7<100 && $8<100 && $9<100 && $10<100 && $11<100 && $12<100 && $13<100{print $0}' cafe.input.tsv >gene_family_filter.txt
+
+##k值的结果比较：查看k2p，k3p，k5p不同的结果文件Gamma_results.txt文件中的第一行信息，Model Gamma Final；Likelihood (-lnL)值，挑选最大的为最优结果。
+nohup cafe5 -i gene_family_filter.txt -t input.tree -p -k 2 -o k2p --cores 30 &
+nohup cafe5 -i gene_family_filter.txt -t input.tree -p -k 3 -o k3p --cores 30 &
+##如果不使用gama，则不计算k值，直接使用base
+nohup cafe5 -i gene_family_filter.txt -t input.tree  -o base --cores 30 &
+```{结果}
+Gamma_asr.tre ## 每个基因家族的树文件
+Gamma_branch_probabilities.tab ## 每个分支计算的概率
+Gamma_category_likelihoods.txt
+Gamma_change.tab ## 每一个基因家族在每个节点的收缩与扩增数目
+Gamma_clade_results.txt ##每个节点基因家族的扩增/收缩数目
+Gamma_count.txt ## 每一个基因家族在每个节点的数目
+Gamma_family_likelihoods.txt
+Gamma_family_results.txt ## 基因家族变化的p值和是否显著的结果
+Gamma_results.txt ## 模型，最终似然值，最终Lambda值等参数信息。
+```
+mkdir 1-genefamily_change && cd 1-genefamily_change
+cat ../Gamma_family_results.txt |grep  'y'|cut -d '    ' -f1 >p0.05.significant
+cat gama_p0.05change.tab |cut -f 1,4 | awk '$2 >= 1 {print $1}' > Atapsignificant.expand ##525og,4983基因
+cat gama_p0.05change.tab |cut -f 1,4 | awk '$2 < 0 {print $1}' > Atapsignificant.contract ##328og,475基因

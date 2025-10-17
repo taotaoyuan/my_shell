@@ -1,0 +1,117 @@
+总体来说分为三大步
+
+##1. 利用rbh的方法是别ortholog
+
+##2. 利用ortholog(每一个ortholog里面只保留物种名)和convgent_1.2.py生成prank文件和01_NodeSeq，02_Trees，03_rate，04_siteFreq文件，其中prank用于后续的pcoc输入，而01_NodeSeq，02_Trees，03_rate，04_siteFreq用于后续的convCal的输入
+
+##3. 利用probCal.py脚本检测趋同信号
+
+## 4. 运行pcoc.1.0.py脚本检测趋同
+####@@@@###
+切记树文件必须是种属名这种，不能像正选择那样简写
+```
+(((((Sorghum_bicolor:0.019659,Zea_mays:0.027792)16:0.123924,((Brachypodium_distachyon:0.058476,Achnatherum_splendens:0.105951)18:0.040823,Oryza_sativa:0.064209)17:0.000000)15:0.207376,((Juncus_inflexus:0.025238,Juncus_effusus:0.017976)20:0.128626,(Carex_breviculmis:0.010977,Carex_littledalei:0.005862)21:0.204246)19:0.151628)14:0.000000,Ananas_comosus:0.117413)13:0.321566,Arabidopsis_thaliana:0.238427)12:0.000000;
+```
+
+##os.getwd(/home/lx_sky6/yt/soft/miniconda3/envs/py276/bin/环境)
+##conda install -c conda-forge pysnooper
+
+##假设前2步我们已经完成了，接下来进行第4步
+##3. 运行pcoc.1.0.py
+cd /home/lx_sky6/yt/0729_Carex/20-Conv/5-Converg/06.pcoc
+##step1. 处理树文件；将第2步生成的02_Trees文件夹拷贝到当前目录，并修改为.txt结尾
+cp -r ../02_Trees/ ./00.trees/
+ls ./00.trees//|sed 's/.best.fas.phy.ntree//g' >list
+for id in $(cat list); do mv 00.trees/$id.best.fas.phy.ntree 00.trees/$id.phy.txt;done
+```{长这样}
+ortholog14728.phy.txt
+ortholog14729.phy.txt
+..............
+```
+
+##step2：处理序列文件
+mkdir prank
+cp ../prank/*.fas prank/
+```{长这样}
+ortholog14720.best.fas
+ortholog14721.best.fas
+...........
+```
+##假如00.tree下面的名字包含了best.fas.phy.txt
+#less list |sed -r 's/.best.fas.phy//g' >tmp
+##for id in $(cat tmp);do mv 00.trees/$id.best.fas.phy.txt 00.trees/$id.phy.txt;done
+##同时删除空的文件
+##find . -type f -empty|sed 's/.\///g' >../empty.list
+##for id in $(cat ../empty.list);do rm $id;done
+
+##step3: 准备需要检测物种的文件
+```{scenario.txt}
+Carex_breviculmis/Achnatherum_splendens
+```
+
+
+##运行pcoc.1.0.py脚本，切记在/home/lx_sky6/yt/soft/miniconda3/envs/py276/bin/环境下运行，因为脚本是python2版本写的
+##/home/lx_sky6/yt/script/pcoc_motified_script/pcoc.1.0.py
+##同时拷贝一颗树到当前陌路
+cp ../02_Trees/ortholog10583.phy.ntree ./
+nohup python pcoc.1.0.py --path=/home/lx_sky6/yt/0729_Carex/20-Conv/5-Converg/06.pcoc/prank --tree=/home/lx_sky6/yt/0729_Carex/20-Conv/5-Converg/06.pcoc/ortholog10583.phy.ntree --scenario=scenario.txt --cpu=20 &
+nohup python pcoc.1.0.py --path=/home/lx_sky6/yt/0723_SC/1-data/15-ZDH/7-Converg/06.pcoc/prank --tree=/home/lx_sky6/yt/0723_SC/1-data/15-ZDH/7-Converg/06.pcoc/pseudoroot_mam_tree.txt --scenario=scenario.txt --cpu=20 &
+
+##生成output_pcoc_det文件夹
+```
+run1
+run2
+............
+```
+
+##统计
+cd /home/lx_sky6/yt/0729_Carex/20-Conv/5-Converg/06.pcoc
+ls output_pcoc_det/*/*/*.filtered_results.tsv >pcoc.out ##355个趋同基因
+for id in $(cat pcoc.out); do cat $id|grep -v '^Site'|wc -l >>gene2sitesnumber;done
+paste gene2sitesnumber pcoc.out |sort -nr >pcoc.out1
+```
+2       output_pcoc_det/run1002/RUN_20200320_225941/ortholog19997.best.filtered_results.tsv
+2       output_pcoc_det/run1008/RUN_20200320_230023/ortholog24397.best.filtered_results.tsv
+```
+##利用脚本提取gene存在趋同的氨基酸sites（存在一个基因对应多个sites）
+python /home/lx_sky6/yt/script/pcoc_motified_script/pcoc_result_YT.py pcoc.out1 >gene2sites
+##df_bilan = df_bilan[["Sites","Indel_prop", "Indel_prop(ConvLeaves)", "PCOC", "PC","OC"]]
+```
+ortholog19997.best.filtered_results.tsv 310     0.0     0.0     0.9940532148768447      0.10249518202468676     0.99941029547
+
+ortholog19997.best.filtered_results.tsv 318     0.0     0.0     0.9990523179270168      0.4381105911411674      0.99932570244
+
+ortholog24397.best.filtered_results.tsv 220     0.0     0.0     0.9999274973052947      0.9496206162432255      0.99902952545
+```
+
+less pcoc.out1|cut -d '/' -f4|cut -d '.' -f1|sed 's/$/.fasta/g' >og.list
+for id in $(cat og.list);do grep 'Cbre' ../../ortholog/$id|sed 's/>Cbre-//g' >>Cbre.id;done
+##for id in $(cat og.list);do grep 'Achnatherum_splendens' ../../ortholog/$id|sed 's/>Achnatherum_splendens-//g' >>Aspl.id;done
+for id in $(cat Cbre.id); do grep -w $id ../../../10-eggnog/ID2genename.txt >>CbreID2genename.id ; done
+
+
+paste og.list  CbreID2genename.id >og2id2name.txt
+##最后对应一下genename
+
+##所有脚本存入
+cp /home/lx_sky6/yt/0729_Carex/20-Conv/5-Converg/convCal.pbs /home/lx_sky6/yt/script/pcoc_motified_script/
+
+cp /home/lx_sky6/yt/0729_Carex/20-Conv/5-Converg/convgent_1.2.py /home/lx_sky6/yt/script/pcoc_motified_script/
+cp /home/lx_sky6/yt/0729_Carex/20-Conv/5-Converg/05_convCal/probCal.py /home/lx_sky6/yt/script/pcoc_motified_script/
+
+cp /home/lx_sky6/yt/0729_Carex/20-Conv/5-Converg/06.pcoc/pcoc.1.0.py /home/lx_sky6/yt/script/pcoc_motified_script/
+cp /home/lx_sky6/yt/0729_Carex/20-Conv/5-Converg/06.pcoc/pcoc_result_YT.py /home/lx_sky6/yt/script/pcoc_motified_script/
+
+
+
+##README
+convCal.pbs生成ortholog
+convgent_1.2.py 生成prank，convert_paml，run_paml，01_NodeSeq，02_Trees，03_rate，04_siteFreq
+convCal.pbs 生成*.filtered_results.tsv和*.results.tsv
+pcoc.1.0.py生成output_pcoc_det文件
+pcoc_result_YT.py生成gene2sites(基因对应的趋同氨基酸位点：Sites   Indel_prop      Indel_prop(ConvLeaves)  PCOC    PC      OC)
+
+
+
+
+

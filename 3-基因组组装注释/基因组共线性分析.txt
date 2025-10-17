@@ -1,0 +1,152 @@
+##软件Mcscan+jcvi
+##1.绘制两个物种的共线性
+##准备染色体级别的pep和cds序列
+cd /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/23-Collinearity
+##@@@由于两个人基因组都是evm的结果，所以名字都一样类似evm.model.Chr1.1，因此我把RJ的结果都在前面加上RJ的前缀进行区分,gff则在提取成RJ.gff之后进行修改即可。
+sed -i 's/>/>RJ./g' RJ.EVM.Chr.cds.fa
+sed -i 's/>/>RJ./g' RJ.EVM.Chr.pep.fa
+
+##分别对蛋白建库
+diamond makedb --in RJ.EVM.Chr.pep.fa  --db RJ.EVM.Chr.pep.fa
+diamond makedb --in dh.chr.pep.fa  --db dh.chr.pep.fa
+
+##两物种互相比对
+diamond blastp --query RJ.EVM.Chr.pep.fa --db dh.chr.pep.fa --out tmp_RJ_dh.blast --outfmt 6 --max-target-seqs 5 --evalue 1e-5
+diamond blastp --query dh.chr.pep.fa --db RJ.EVM.Chr.pep.fa --out tmp_dh_RJ.blast --outfmt 6 --max-target-seqs 5 --evalue 1e-5
+cat tmp_*.blast >RJ-dh.blast
+
+##过滤gff3文件
+awk '$3=="mRNA"'  RJ.EVM.Chr.gff|awk -F ";" '{print $1}'|awk '{print $1"\t"$9"\t"$4"\t"$5}'|sed 's/ID=//g' >RJ.gff
+##注意这里要与前面的保持一致，所以要把基因名字前面加上(RJ.)的前缀
+ sed -i 's/evm/RJ.evm/g' RJ.gff
+awk '$3=="mRNA"'  dh.chr.gff|awk -F ";" '{print $1}'|awk '{print $1"\t"$9"\t"$4"\t"$5}'|sed 's/ID=//g' >dh.gff
+cat RJ.gff dh.gff >RJ-dh.gff
+
+##运行Mcscan，注意blast和gff的前缀要保持一致
+/home/lx_sky6/software/MCScanX-master/MCScanX RJ-dh
+##输出共线性区块文件RJ-dh.collinearity
+
+##修改RJ-dh.collinearit成为jcvi anchors格式(共线性基因对文件)
+cat RJ-dh.collinearity|awk -F "\t" '{if ($1~/^## Alig/){print "##"} else if ($1 !~/#/) {print $2"\t"$3}}'|awk '{if ($1~/#/) {print $0} else if ($1~/^e/) {print $2"\t"$1"\t1000"} else {print $0"\t1000"}}' >dh.RJ.anchors
+##第一列为RJ第二列为dh，类似RJ.evm.model.Chr1.6163  evm.model.Chr1.2971     1000这样，1000为虚拟打分
+##命名也要以第一列物种开头如这里的RJ.dh不能写出dh.RJ
+
+##修改dh.gff和RJ.gff为对应的基因位置信息文件（bed4格式）
+##gff:Chr1	RJ.evm.model.Chr1.1	4676	5757 ##chr id start end
+##bed: Chr1		4676	5757	RJ.evm.model.Chr1.1 ##chr start end id 
+
+awk '{print $1"\t"$3"\t"$4"\t"$2}' dh.gff >dh.bed
+awk '{print $1"\t"$3"\t"$4"\t"$2}' RJ.gff >RJ.bed
+
+##利用jcvi准备绘图文件
+##source /home/lx_sky6/software/miniconda3/bin/activate
+##conda activate jcvi
+python -m jcvi.compara.synteny screen --minspan=10 --simple dh.RJ.anchors dh.RJ.anchors.new
+
+
+
+##生成染色体文件
+cut -f 1 dh.bed|sort -u |awk '{printf $0","}'|sed 's/,$/\n/' >dh.ids
+cut -f 1 RJ.bed|sort -u |awk '{printf $0","}'|sed 's/,$/\n/' >RJ.ids
+##注意print打印完当前行会自动加一个\n，printf则不会
+cat RJ.ids dh.ids >seqids
+##@@@@
+Chr1,Chr2,Chr3,Chr4,Chr5,Chr6,Chr7,Chr8,Chr9
+Chr1,Chr2,Chr3,Chr4,Chr5,Chr6,Chr7,Chr8,Chr9,Chr10
+###@@@@
+##手写配置文件，格式如下
+#y, xstart, xend, rotation, color, label, va,  bed
+ .6,     .1,    .8,       0,      , RJ, top, RJ.bed
+ .4,     .1,    .8,       0,      , dh, bottom, dh.bed
+#edges
+e, 0, 1, RJ.dh.anchors.simple
+
+##绘图
+python -m jcvi.graphics.karyotype seqids layout
+##生成karyotype.pdf文件
+
+
+
+## 2.绘制三个物种的（+葡萄）
+
+##建库
+diamond makedb --in Vv.chr.pep.fa  --db Vv.chr.pep.fa
+
+diamond blastp --query dh.chr.pep.fa --db Vv.chr.pep.fa --out tmp_dh_Vv.blast --outfmt 6 --max-target-seqs 5 --evalue 1e-5
+
+diamond blastp --query Vv.chr.pep.fa  --db dh.chr.pep.fa --out tmp_Vv_dh.blast --outfmt 6 --max-target-seqs 5 --evalue 1e-5
+cat tmp_Vv_dh.blast   tmp_dh_Vv.blast >Vv-dh.blast
+
+cat  Vv.gff dh.gff >Vv-dh.gff
+/home/lx_sky6/software/MCScanX-master/MCScanX Vv-dh
+
+cat Vv-dh.collinearity|awk -F "\t" '{if ($1~/^## Alig/){print "##"} else if ($1 !~/#/) {print $2"\t"$3}}'|awk '{if ($1~/#/) {print $0} else if ($1~/^e/) {print $2"\t"$1"\t1000"} else {print $0"\t1000"}}' >Vv.dh.anchors
+
+awk '{print $1"\t"$3"\t"$4"\t"$2}' Vv.gff >Vv.bed
+
+python -m jcvi.compara.synteny screen --minspan=10 --simple Vv.dh.anchors Vv.dh.anchors.new
+
+##修改seqids(RJ-VV-dh的顺序)
+##@@@@
+Chr1,Chr2,Chr3,Chr4,Chr5,Chr6,Chr7,Chr8,Chr9
+chr1,chr2,chr3,chr4,chr5,chr6,chr7,chr8,chr9,chr10,chr11,chr12,chr13,chr14,chr15,chr16,chr17,chr18,chr19
+Chr1,Chr2,Chr3,Chr4,Chr5,Chr6,Chr7,Chr8,Chr9,,Chr10
+###@@@@
+
+
+##手写配置文件layout，格式如下
+#y, xstart, xend, rotation, color, label, va,  bed
+ .7,     .1,    .8,       15,      , RJ, top, RJ.bed
+ .5,     .1,    .8,       0,       , Vv, top, Vv.bed
+ .3,     .1,    .8,      -15,      , dh, bottom, dh.bed
+#edges
+e, 0, 1, RJ.Vv.anchors.simple
+e, 1, 2, Vv.dh.anchors.simple
+
+##绘图
+python -m jcvi.graphics.karyotype seqids layout
+##生成karyotype.pdf文件
+
+
+##3. 查看物种间基因的比例关系
+
+python -m jcvi.compara.synteny depth --histogram RJ.Vv.anchors
+cat RJ-Vv.collinearity|awk -F "\t" '{if ($1~/^## Alig/){print "##"} else if ($1 !~/#/) {print $2"\t"$3}}'|awk '{if ($1~/#/) {print $0} else if ($1~/^R/) {print $2"\t"$1"\t1000"} else {print $0"\t1000"}}' >Vv.RJ.anchors
+python -m jcvi.compara.synteny depth --histogram Vv.RJ.anchors
+
+
+python -m jcvi.compara.synteny depth --histogram dh.RJ.anchors
+python -m jcvi.compara.synteny depth --histogram RJ.dh.anchors
+
+cat Vv-dh.collinearity|awk -F "\t" '{if ($1~/^## Alig/){print "##"} else if ($1 !~/#/) {print $2"\t"$3}}'|awk '{if ($1~/#/) {print $0} else if ($1~/^V/) {print $2"\t"$1"\t1000"} else {print $0"\t1000"}}' >dh.Vv.anchors
+python -m jcvi.compara.synteny depth --histogram  dh.Vv.anchors
+python -m jcvi.compara.synteny depth --histogram  Vv.dh.anchors
+
+
+2.7377943539276797  |  1.6561808356388321  |  0.18967654497291883
+Vv:2.300447770512359  |  1.4543535554561096  |  0.23303628079127092
+F.articulatum,red,2,--,1.8079647990503818,1.6247004633561184,0.2604050276278416,,,
+
+RJ1:5.597505900542172  |  0.5801190789095869  |  0.09377329970243554
+RJ2:1.4051558432158997  |  1.8148661301397735  |  0.39790045611049013
+RJ-VV:1.9435312879792563  |  1.6268103772234566  |  0.27526662021201226
+
+
+
+
+##RJ与Sedum_album
+cd /home/lx_sky6/yt/20230106_baimaike/0105_YC_hifi/18-Collinearity/gene_depth
+ln -s ../../14-orthofinder/reference/Sedum_album/sedum.gff  ./sedum.gff
+ln -s ../../14-orthofinder/reference/Sedum_album/sedum.protein.fasta ./sedum.protein.fasta
+ln -s ../../14-orthofinder/reference/Sedum_album/sedum.cds.fasta ./sedum.cds.fasta
+diamond makedb --in sedum.protein.fasta  --db sedum.protein.fasta
+diamond blastp --query ../RJ.EVM.Chr.pep.fa --db sedum.protein.fasta --out tmp_RJ_SA.blast --outfmt 6 --max-target-seqs 5 --evalue 1e-5
+diamond blastp --query sedum.protein.fasta --db ../RJ.EVM.Chr.pep.fa --out tmp_SA_RJ.blast --outfmt 6 --max-target-seqs 5 --evalue 1e-5
+cat tmp_*.blast >RJ-RA.blast
+
+ln -s ../RJ.gff ./RJ.gff
+awk '$3=="mRNA"'  sedum.gff|awk -F ";" '{print $1}'|awk '{print $1"\t"$9"\t"$4"\t"$5}'|sed 's/Name=//g' >SA.gff
+/home/lx_sky6/software/MCScanX-master/MCScanX RJ-SA
+
+cat RJ-SA.collinearity|awk -F "\t" '{if ($1~/^## Alig/){print "##"} else if ($1 !~/#/) {print $2"\t"$3}}'|awk '{if ($1~/#/) {print $0} else if ($1~/^e/) {print $2"\t"$1"\t1000"} else {print $0"\t1000"}}' >Vv.dh.anchors
+

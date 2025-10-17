@@ -1,0 +1,181 @@
+#LFMM运行流程
+library(LEA)
+library(lfmm)
+#vcf to lfmm or geno,不好用
+output = vcf2lfmm("all.LDfilter.vcf")
+output = vcf2lfmm("SNPs_no_missing.vcf")
+output = vcf2geno("all.removeDTH.LDfilter.vcf"
+                  #ped to lfmm or geno，好用，在服务器中用plink --vcf SNPs.filtered.remove3.vcf.recode.vcf --allow-extra-chr --recode12 --out .hic.id --autosome-num 27转换
+                  output = ped2lfmm("test.ped")
+                  output = ped2geno("test.ped")
+                  
+#读取环境因子数据
+X = read.env("env2.5.env")
+#读取基因型数据
+Y <- data.table::fread(paste("test", ".lfmm",
+                             sep = ""), header = F)
+## Fit an LFMM with K = 3 factors
+mod.lfmm <- lfmm_ridge(Y = Y, 
+                       X = X, 
+                       K = 3)
+
+## Perform association testing using the fitted model:
+pv <- lfmm_test(Y = Y, 
+                X = X, 
+                lfmm = mod.lfmm, 
+                calibrate = "gif")
+
+## Manhattan plot with causal loci shown
+
+pvalues <- pv$calibrated.pvalue
+plot(-log10(pvalues), pch = 19, 
+     cex = .2, col = "grey", xlab = "SNP")
+points(example.data$causal.set[1:5], 
+       -log10(pvalues)[example.data$causal.set[1:5]], 
+       type = "h", col = "blue")
+
+
+# P-value histograms per env. variables
+# Histograms of p-values
+par(mfrow = c(3, 3), mar = c(3.5, 3.5, 3, 0.5),
+    mgp = c(2.5, 0.8, 0))
+for (i in 1:ncol(pvalues)) {
+  hist(pvalues[, i],
+       breaks = 20, xlab = "p-values",
+       xlim = c(0, 1),
+       main = paste("Env. variable ", i, sep = ""),
+       col = "darkgray", border = "darkgray")
+}
+
+# Q-Q plot
+qqplot(rexp(length(pvalues),
+            rate = log(10)),
+       -log10(pvalues),
+       xlab = "Expected quantile",
+       ylab = expression(-log[10] ~ p - values),
+       pch = 19, cex = 0.4)
+abline(0, 1)
+
+# False discovery rate control with q-values  -----------------------------
+pvalues_env1 <- pvalues[, 1]
+qobj <- qvalue::qvalue(pvalues_env1)
+hist(qobj)
+plot(qobj)
+
+# Q-values need to be computed by environmental variable, so let’s define a
+# function that transform p- into p-values by column
+head(pvalues)
+my_qvalue <- function(x) {
+  q <- qvalue::qvalue(x)
+  q <- q$qvalues
+  return(q)
+}
+
+qvalues <- apply(pvalues, 2, my_qvalue)
+head(qvalues)
+
+# Q-value histograms per env. variables
+par(mfrow = c(3, 3), mar = c(3.5, 3.5, 3, 0.5),
+    mgp = c(2.5, 0.8, 0))
+for (i in 1:ncol(qvalues)) {
+  hist(qvalues[, i], breaks = 20, xlab = "q-values",
+       xlim = c(0, 1),
+       main = paste("Env. variable ", i, sep = ""),
+       col = "darkgray", border = "darkgray")
+}
+
+#将qvalues矩阵保存下来，这里得到的是与至少一个环境因子显著相关的SNPs。
+write.table(qvalues,"qvalues_raw.txt")
+awk 'NR>1 {for(i=2;i<=NF;i++) if($i < 0.05) {print; break}}' qvalues_raw.txt > qvalues_raw.0.05.txt
+awk '{print $1}' qvalues_raw.0.05.txt > qvalues_raw.0.05.id.txt
+在windows模式下手动去除双引号和V号，得到最终的qvalues_raw.0.05.id.txt
+
+#注释SNPs
+#对得到的SNP进行注释(使用annovar,这一部分是采用美吉给的gff文件来做SNP的注释Rc_meiji.gff)
+#下载
+wget http://www.openbioinformatics.org/annovar/download/0wgxR2rIVP/annovar.latest.tar.gz
+#下载
+wget http://hgdownload.cse.ucsc.edu/admin/exe/linux.x86_64/gtfToGenePred
+wget http://hgdownload.cse.ucsc.edu/admin/exe/linux.x86_64/gff3ToGenePred
+chmod +x gtfToGenePred
+
+#过滤第七列和第八列同时含有.的行
+awk '$7 !~ /\./ || $8 !~ /\./' Rc_meiji.gff > Rc_meiji2.gff
+gffread Rc_meiji2.gff -T -o Rc_meiji2.gtf
+/public/lx_sky/ayu/resequencing/snp/annovar/script/gtfToGenePred -genePredExt Rc_meiji2.gtf genome_refGene.txt
+
+#准备输入文件
+#gff3
+/public/lx_sky/ayu/resequencing/snp/annovar/script/gff3ToGenePred Rc_meiji.gff Rc_refGene.txt
+#gtf
+/public/lx_sky/ayu/resequencing/snp/annovar/script/gtfToGenePred -genePredExt Rc.gtf genome_refGene.txt
+#gff转换成gtf
+gffread Rc.gff -T -o Rc.gtf
+#gtf转换成gff
+gffread Rc.gtf -o- > Rc.gff
+#生成refgene格式
+/home/lx_sky6/software/annovar/retrieve_seq_from_fasta.pl --format refGene --seqfile dh_hic.fasta genome_refGene.txt --out genome_refGeneMrna.fa
+
+/home/lx_sky6/software/annovar/convert2annovar.pl -format vcf4 -allsample -withfreq /public/lx_sky/ayu/RDA/SNPs.filtered.remove4.vcf.recode.vcf >all.snp.vcf.annovar.input
+#对每个SNP的位置和功能进行统计
+/home/lx_sky6/software/annovar/annotate_variation.pl -geneanno --neargene 2000 -buildver genome -dbtype refGene -outfile all.anno -exonsort all.snp.vcf.annovar.input ./
+
+#根据得到的“qvalues_raw.0.05.txt”对应的行数，在“all.anno.variant_function”提取对应的行就得到了SNP的信息
+awk 'NR==FNR { lines[$0]; next } FNR in lines' qvalues_raw.0.05.id.txt all.anno.variant_function > extracted_SNP_function_lines.0.05.txt
+
+#得到带有行数的SNP信息
+paste qvalues_raw.0.05.id.txt extracted_SNP_function_lines.0.05.txt > extracted_SNP_function_lines.0.05.line.txt
+
+#如果要进一步得到每一个环境因子的曼哈顿图
+#提取bio4的qvalues
+awk '{print $5}' qvalues_raw.txt > qvalues_raw_bio4.txt
+手动剔除第一行的“V5”
+#合并对应snp染色体上的id
+paste qvalues_raw_bio4.txt all.anno.variant_function > qvalues_raw_bio4.chrid.txt
+
+awk '$1 < 0.05' qvalues_raw_bio4.chrid.txt > qvalues_raw_bio4.chrid.0.05.txt
+awk '$1 < 0.01' qvalues_raw_bio4.chrid.txt > qvalues_raw_bio4.chrid.0.01.txt
+
+
+#提取bio12的qvalues
+awk '{print $13}' qvalues_raw.txt > qvalues_raw_bio12.txt
+手动剔除第一行的“V5”
+#合并对应snp染色体上的id
+paste qvalues_raw_bio12.txt all.anno.variant_function > qvalues_raw_bio12.chrid.txt
+
+awk '$1 < 0.05' qvalues_raw_bio12.chrid.txt > qvalues_raw_bio12.chrid.0.05.txt
+awk '$1 < 0.01' qvalues_raw_bio12.chrid.txt > qvalues_raw_bio12.chrid.0.01.txt
+
+#提取bio14的qvalues
+awk '{print $15}' qvalues_raw.txt > qvalues_raw_bio14.txt
+手动剔除第一行的“V5”
+#合并对应snp染色体上的id
+paste qvalues_raw_bio14.txt all.anno.variant_function > qvalues_raw_bio14.chrid.txt
+
+awk '$1 < 0.05' qvalues_raw_bio14.chrid.txt > qvalues_raw_bio14.chrid.0.05.txt
+awk '$1 < 0.01' qvalues_raw_bio14.chrid.txt > qvalues_raw_bio14.chrid.0.01.txt
+
+
+#同时提取出bio12和bio14的qvalues
+awk '{print $1, $13}' qvalues_raw.txt > qvalues_raw_bio12_he.txt
+手动剔除第一行的“V13”
+去除第一列中的双引号
+sed -i 's/"//g' qvalues_raw_bio12_he.txt
+#合并对应snp染色体上的id
+paste qvalues_raw_bio12_he.txt all.anno.variant_function > qvalues_raw_bio12_he.chrid.txt
+awk '$2 < 0.05' qvalues_raw_bio12_he.chrid.txt > qvalues_raw_bio12_he.chrid.0.05.txt
+
+awk '{print $1, $15}' qvalues_raw.txt > qvalues_raw_bio14_he.txt
+手动剔除第一行的“V15”
+去除第一列中的双引号
+sed -i 's/"//g' qvalues_raw_bio14_he.txt
+#合并对应snp染色体上的id
+paste qvalues_raw_bio14_he.txt all.anno.variant_function > qvalues_raw_bio14_he.chrid.txt
+
+awk '$2 < 0.05' qvalues_raw_bio14_he.chrid.txt > qvalues_raw_bio14_he.chrid.0.05.txt
+
+将qvalues_raw_bio12_he.chrid.0.05.txt和qvalues_raw_bio14_he.chrid.0.05.txt两个文件按照第一列的内容合并
+join qvalues_raw_bio12_he.chrid.0.05.txt qvalues_raw_bio14_he.chrid.0.05.txt > qvalues_raw_bio12_bio14_he.chrid.0.05.txt
+
+
+
